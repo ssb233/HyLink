@@ -8,9 +8,7 @@
 #include <cstdint>
 #include <cstring>
 #include <pccl/pccl.h>
-#if defined(AMPCCL_USE_ACL_TIMER)
-#include <acl/acl_rt.h>
-#elif defined(AMPCCL_USE_CUDA_TIMER)
+#if defined(AMPCCL_USE_CUDA_TIMER)
 #include <cuda_runtime.h>
 #endif
 
@@ -94,21 +92,7 @@ void InitPCIeForDomain(CommDomain* domain, int rank, int nranks, const void* pcc
         domain->set_pcie_comm(pcie_comm);
         g_pccl_comm_live.fetch_add(1, std::memory_order_relaxed);
 
-#if defined(AMPCCL_USE_ACL_TIMER)
-        aclrtStream pcie_stream = nullptr;
-        aclError stream_ret = aclrtCreateStream(&pcie_stream);
-
-        if (stream_ret == ACL_SUCCESS && pcie_stream) {
-            domain->set_pcie_stream(pcie_stream);
-            int32_t dev_id = -1;
-            if (aclrtGetDevice(&dev_id) == ACL_SUCCESS) {
-                domain->set_pcie_device_id(dev_id);
-            }
-            AMPCCL_LOG(INFO, "[Rank %d] InitPCIeForDomain end: pcie_comm %p, pcie_stream %p device=%d", rank,
-                       static_cast<void*>(pcie_comm), static_cast<void*>(pcie_stream),
-                       static_cast<int>(domain->pcie_device_id()));
-        }
-#elif defined(AMPCCL_USE_CUDA_TIMER)
+#if defined(AMPCCL_USE_CUDA_TIMER)
         cudaStream_t pcie_stream = nullptr;
         if (cudaStreamCreate(&pcie_stream) == cudaSuccess && pcie_stream) {
             domain->set_pcie_stream(pcie_stream);
@@ -121,7 +105,6 @@ void InitPCIeForDomain(CommDomain* domain, int rank, int nranks, const void* pcc
                        static_cast<int>(domain->pcie_device_id()));
         }
 #endif
-#if defined(AMPCCL_BUILD_NCCL)
         // NCCL hybrid AllGather/ReduceScatter still use a staging buffer when V APIs are unused.
         size_t recvbuf_size = Config::GetMaxPCIeRecvBufBytes();
         if (recvbuf_size > 0) {
@@ -133,7 +116,6 @@ void InitPCIeForDomain(CommDomain* domain, int rank, int nranks, const void* pcc
                            recvbuf_size);
             }
         }
-#endif
     }
 #endif
 }
@@ -168,20 +150,7 @@ void DestroyPCIeForDomain(CommDomain* domain) {
     AMPCCL_LOG(INFO, "[Rank %d] DestroyPCIeForDomain begin: pcie_comm=%p pcie_stream=%p",
                rank, static_cast<void*>(pcie_comm), pcie_stream);
     if (pcie_stream) {
-#if defined(AMPCCL_USE_ACL_TIMER)
-        AMPCCL_LOG(INFO, "[Rank %d] DestroyPCIeForDomain pcie stream synchronize begin: stream=%p",
-                   rank, pcie_stream);
-        aclError sync_ret = aclrtSynchronizeStream(static_cast<aclrtStream>(pcie_stream));
-        AMPCCL_LOG(INFO,
-                   "[Rank %d] DestroyPCIeForDomain pcie stream synchronize end: ret=%d stream=%p",
-                   rank, static_cast<int>(sync_ret), pcie_stream);
-        AMPCCL_LOG(INFO, "[Rank %d] DestroyPCIeForDomain pcie stream destroy begin: stream=%p",
-                   rank, pcie_stream);
-        aclError destroy_ret = aclrtDestroyStream(static_cast<aclrtStream>(pcie_stream));
-        AMPCCL_LOG(INFO,
-                   "[Rank %d] DestroyPCIeForDomain pcie stream destroy end: ret=%d stream=%p",
-                   rank, static_cast<int>(destroy_ret), pcie_stream);
-#elif defined(AMPCCL_USE_CUDA_TIMER)
+#if defined(AMPCCL_USE_CUDA_TIMER)
         AMPCCL_LOG(INFO, "[Rank %d] DestroyPCIeForDomain pcie stream synchronize begin: stream=%p",
                    rank, pcie_stream);
         cudaError_t sync_ret = cudaStreamSynchronize(static_cast<cudaStream_t>(pcie_stream));

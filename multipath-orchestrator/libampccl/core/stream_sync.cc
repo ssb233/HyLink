@@ -11,9 +11,7 @@
 #include <cstdint>
 #include <thread>
 
-#if defined(AMPCCL_USE_ACL_TIMER)
-#include <acl/acl_rt.h>
-#elif defined(AMPCCL_USE_CUDA_TIMER)
+#if defined(AMPCCL_USE_CUDA_TIMER)
 #include <cuda_runtime.h>
 #endif
 
@@ -35,40 +33,7 @@ int32_t EffectiveDeviceId(const CommDomain* d) {
     return -1;
 }
 
-#if defined(AMPCCL_USE_ACL_TIMER)
-struct RuntimeDeviceGuard {
-    int32_t prev_ = -1;
-    bool prev_ok_ = false;
-    bool switched_ = false;
-
-    explicit RuntimeDeviceGuard(int32_t target_id) {
-        if (target_id < 0) {
-            return;
-        }
-        int32_t cur = -1;
-        aclError gr = aclrtGetDevice(&cur);
-        prev_ok_ = (gr == ACL_SUCCESS);
-        prev_ = cur;
-        if (prev_ok_ && cur == target_id) {
-            return;
-        }
-        if (aclrtSetDevice(target_id) != ACL_SUCCESS) {
-            return;
-        }
-        switched_ = true;
-    }
-    ~RuntimeDeviceGuard() {
-        if (!switched_) {
-            return;
-        }
-        if (prev_ok_) {
-            (void)aclrtSetDevice(prev_);
-        }
-    }
-    RuntimeDeviceGuard(const RuntimeDeviceGuard&) = delete;
-    RuntimeDeviceGuard& operator=(const RuntimeDeviceGuard&) = delete;
-};
-#elif defined(AMPCCL_USE_CUDA_TIMER)
+#if defined(AMPCCL_USE_CUDA_TIMER)
 struct RuntimeDeviceGuard {
     int prev_ = -1;
     bool prev_ok_ = false;
@@ -122,7 +87,7 @@ void OnStreamSynchronized(void* stream) {
                domain->pcie_rank(), stream, pending->plan.fast_bytes, pending->plan.pcie_bytes,
                pending->plan.use_pcie);
 
-#if defined(AMPCCL_USE_ACL_TIMER) || defined(AMPCCL_USE_CUDA_TIMER)
+#if defined(AMPCCL_USE_CUDA_TIMER)
     const int32_t eff_dev = EffectiveDeviceId(domain);
     RuntimeDeviceGuard dev_guard(eff_dev);
 #endif
@@ -143,7 +108,7 @@ void OnStreamSynchronized(void* stream) {
                    domain->pcie_rank(), static_cast<int>(pending->op_key.op), nranks, fast_bytes,
                    pcie_bytes);
 
-        // Do not call aclrtSynchronizeStream/cudaStreamSynchronize on `stream` here: this callback is
+        // Do not call cudaStreamSynchronize on `stream` here: this callback is
         // enqueued ON that stream via LaunchHostFunc; syncing the same stream from inside the callback
         // deadlocks.
         if (pending->op_key.op == CollectiveType::ReduceScatter) {
@@ -213,7 +178,7 @@ void OnStreamSynchronized(void* stream) {
     bool fast_used_device_timer = false;
     bool pcie_used_device_timer = false;
 
-#if defined(AMPCCL_USE_ACL_TIMER) || defined(AMPCCL_USE_CUDA_TIMER)
+#if defined(AMPCCL_USE_CUDA_TIMER)
     {
         const Plan plan = pending->plan;
         const int rank = domain->pcie_rank();

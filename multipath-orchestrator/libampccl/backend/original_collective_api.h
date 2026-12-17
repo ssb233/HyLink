@@ -13,19 +13,6 @@ public:
     static void RegisterSynchronize(void* sync_func);
     static void RegisterSynchronizeEvent(void* sync_event_func);
 
-    // Last three: Hccl*V via dlsym for VirtualCollective hybrid split only (not LD_PRELOAD-exported).
-    // alltoall_8arg: canonical 8-arg HcclAlltoAll; alltoall_6arg: legacy 6-arg HcclAllToAll (may be null).
-    // AllToAll dispatch tries 6-arg first, then 8-arg, then NCCL.
-    static void RegisterHccl(
-        void* allreduce,
-        void* allgather,
-        void* reducescatter,
-        void* alltoall_8arg,
-        void* alltoall_6arg,
-        void* allgather_v,
-        void* reducescatter_v,
-        void* alltoall_v);
-
     static void RegisterNccl(
         void* allreduce,
         void* allgather,
@@ -47,9 +34,6 @@ public:
     static void RegisterNcclNativeAllGatherV(void* allgatherv);
     static bool HasNcclNativeAllGatherV();
 
-    static bool HasHcclAllGatherV();
-    static bool HasHcclReduceScatterV();
-    static bool HasHcclAlltoAllV();
     static bool HasNcclP2P();
     static bool HasFastAllGatherV();
     static bool HasFastReduceScatterV();
@@ -107,40 +91,6 @@ public:
         const size_t* recvcounts,
         const size_t* rdispls,
         int datatype,
-        void* comm,
-        void* stream);
-
-    // HCCL V collectives (dlsym); NCCL build leaves pointers null.
-    static BackendResult HcclAllGatherV(
-        void* sendbuff,
-        uint64_t send_count_elems,
-        void* recvbuff,
-        const void* recv_counts_dev,
-        const void* recv_displs_dev,
-        int datatype,
-        void* comm,
-        void* stream);
-
-    static BackendResult HcclReduceScatterV(
-        void* sendbuff,
-        const void* send_counts_dev,
-        const void* send_displs_dev,
-        void* recvbuff,
-        uint64_t recv_count_elems,
-        int datatype,
-        int op,
-        void* comm,
-        void* stream);
-
-    static BackendResult HcclAlltoAllV(
-        const void* sendbuff,
-        const void* send_counts_dev,
-        const void* sdispls_dev,
-        int send_datatype,
-        void* recvbuff,
-        const void* recv_counts_dev,
-        const void* rdispls_dev,
-        int recv_datatype,
         void* comm,
         void* stream);
 

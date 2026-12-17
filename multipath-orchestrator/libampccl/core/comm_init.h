@@ -39,10 +39,6 @@ inline LogicalCommKey BuildLogicalKeyFromNcclInit(int nranks, const void* comm_i
     return BuildLogicalKeyFromBootstrap(nranks, comm_id_bytes, comm_id_len, 0x4e43434c5f494449ULL);
 }
 
-inline LogicalCommKey BuildLogicalKeyFromHcclInitRootInfo(int nranks, const void* root_info, size_t root_info_len) {
-    return BuildLogicalKeyFromBootstrap(nranks, root_info, root_info_len, 0x4843434c5f494449ULL);
-}
-
 inline LogicalCommKey BuildLogicalKeyFromInitAll(int ndev) {
     return BuildLogicalKeyFromBootstrap(ndev, nullptr, 0, 0x494e49545f414c4cULL);
 }
@@ -66,26 +62,6 @@ inline LogicalCommKey BuildLogicalKeyFromCommSplit(const LogicalCommKey& parent,
     return BuildLogicalKeyFromBootstrap(child_nranks, data, sizeof(data), 0x53504c49545f4e43ULL);
 }
 
-inline LogicalCommKey BuildLogicalKeyFromHcclSubComm(const LogicalCommKey& parent,
-                                                     uint32_t rank_num,
-                                                     const uint32_t* rank_ids,
-                                                     uint64_t sub_comm_id) {
-    LogicalCommKey key;
-    key.world_size = static_cast<int>(rank_num);
-    uint64_t data[4] = {
-        parent.comm_hash,
-        static_cast<uint64_t>(parent.world_size),
-        static_cast<uint64_t>(rank_num),
-        sub_comm_id,
-    };
-    uint64_t h = HashBytesForComm(data, sizeof(data), 0x4843434c5f535542ULL);
-    if (rank_ids != nullptr && rank_num > 0) {
-        h = HashBytesForComm(rank_ids, sizeof(uint32_t) * static_cast<size_t>(rank_num), h);
-    }
-    key.comm_hash = h;
-    return key;
-}
-
 // Build our Comm identity (CommDomainKey) from NCCL init parameters.
 // Same (nranks, commId, rank set) across ranks yields the same key, so
 // dividing-param table is keyed by our Comm and can be shared/reused.
@@ -100,28 +76,12 @@ inline CommDomainKey BuildKeyFromNcclInit(int nranks,
     return key;
 }
 
-// Build key for HcclCommInitRootInfo(nRanks, rootInfo, rank, comm).
-inline CommDomainKey BuildKeyFromHcclInitRootInfo(int nRanks,
-                                                  const void* rootInfo,
-                                                  size_t rootInfoLen,
-                                                  int rank) {
-    CommDomainKey key;
-    key.world_size = nRanks;
-    key.ranks.assign(1, rank);
-    key.topology_hash = BuildLogicalKeyFromHcclInitRootInfo(nRanks, rootInfo, rootInfoLen).comm_hash;
-    return key;
-}
-
-inline CommDomainKey BuildKeyFromHcclInitAll(int ndev, int rank) {
+inline CommDomainKey BuildKeyFromNcclInitAll(int ndev, int rank) {
     CommDomainKey key;
     key.world_size = ndev;
     key.ranks.assign(1, rank);
     key.topology_hash = BuildLogicalKeyFromInitAll(ndev).comm_hash;
     return key;
-}
-
-inline CommDomainKey BuildKeyFromNcclInitAll(int ndev, int rank) {
-    return BuildKeyFromHcclInitAll(ndev, rank);
 }
 
 inline CommDomainKey BuildKeyFromNcclCommSplit(const LogicalCommKey& parent,
@@ -137,22 +97,9 @@ inline CommDomainKey BuildKeyFromNcclCommSplit(const LogicalCommKey& parent,
     return key;
 }
 
-inline CommDomainKey BuildKeyFromHcclSubComm(const LogicalCommKey& parent,
-                                             uint32_t rank_num,
-                                             const uint32_t* rank_ids,
-                                             uint64_t sub_comm_id,
-                                             uint32_t sub_comm_rank_id) {
-    CommDomainKey key;
-    key.world_size = static_cast<int>(rank_num);
-    key.ranks.assign(1, static_cast<int>(sub_comm_rank_id));
-    key.topology_hash =
-        BuildLogicalKeyFromHcclSubComm(parent, rank_num, rank_ids, sub_comm_id).comm_hash;
-    return key;
-}
-
 // PCIe (PCCL) communicator init for this domain. Called from CommInit hook
 // after raw comm is created and domain is registered. Implemented in comm_init.cc.
-// pccl_bootstrap: NCCL ncclUniqueId bytes, or HCCL HcclRootInfo (hashed if longer than pccl id);
+// pccl_bootstrap: NCCL ncclUniqueId bytes (hashed to pcclUniqueId);
 // nullptr / pccl_bootstrap_len==0 => zero pcclUniqueId (single-process pccl mode).
 void InitPCIeForDomain(CommDomain* domain, int rank, int nranks, const void* pccl_bootstrap,
                        size_t pccl_bootstrap_len);

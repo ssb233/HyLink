@@ -4,7 +4,7 @@
 namespace ampccl {
 
 // Called from a host callback enqueued on the user's stream after each collective
-// (cudaLaunchHostFunc / aclrtLaunchHostFunc). If this stream had a pending
+// (cudaLaunchHostFunc). If this stream had a pending
 // collective, merges buffers when needed, and reads timer elapsed values. By
 // default it relies on stream ordering: timer_fast is recorded before the
 // callback on the user stream, and timer_pcie is waited by the user stream

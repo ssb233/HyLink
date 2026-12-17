@@ -19,8 +19,7 @@
 See each component's README for build and usage instructions:
 
 - [PCIe CCL — CUDA](pcie-ccl-cuda/README.md): PCIe CCL for NVIDIA CUDA.
-- [PCIe CCL — Ascend](pcie-ccl-ascend/README.md): PCIe CCL for Huawei Ascend CANN.
-- [Multipath Orchestrator](multipath-orchestrator/README.md): Multipath Orchestrator for Huawei Ascend CANN.
+- [Multipath Orchestrator](multipath-orchestrator/README.md): Multipath Orchestrator for NVIDIA CUDA (NCCL).
 
 ## Cite
 

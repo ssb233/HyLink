@@ -1,5 +1,6 @@
 #include "pcie_backend.h"
-#include "backend/dtype/pccl_dtype.h"
+#include "backend/dtype/dtype_nccl.h"
+#include "backend/dtype/native_dtype.h"
 #include "core/domain.h"
 
 #ifdef AMPCCL_ENABLE_PCIE
@@ -10,30 +11,34 @@ namespace ampccl {
 
 #ifdef AMPCCL_ENABLE_PCIE
 
-static pcclComm_t GetComm(CommDomain* domain) {
+namespace {
+
+constexpr int kNcclReduceSum = 0;
+
+pcclComm_t GetComm(CommDomain* domain) {
     return static_cast<pcclComm_t>(domain->pcie_comm());
 }
 
-static pcclStream_t GetStream(void* stream) {
+pcclStream_t GetStream(void* stream) {
     return static_cast<pcclStream_t>(stream);
 }
 
-static bool GetPcclDataType(int datatype, pcclDataType_t* mapped) {
-    return MapHcclDataTypeToPccl(datatype, mapped) &&
-           HcclPcclDataTypeSizeMatches(datatype, *mapped);
+BackendResult ToBackendResult(pcclResult_t r) {
+    return (r == pcclSuccess) ? BackendResult(BackendResult::Success, 0)
+                              : BackendResult(BackendResult::UnhandledError, static_cast<int>(r));
 }
 
-static bool GetPcclReduceOp(int op, pcclReduceOp_t* mapped) {
-    return MapHcclReduceOpToPccl(op, mapped);
-}
+}  // namespace
 
 #endif
 
+// TODO(cuda-debug): pcie-ccl-cuda's public C API currently exposes only untyped
+// collectives (defaulting to 4-byte float32 / sum). Expose typed collectives in
+// pcie-ccl-cuda and map NCCL dtypes (including bfloat16) and reduce ops here.
 bool BackendBase<PCIeBackend>::SupportsAllReduce(int datatype, int op) {
 #ifdef AMPCCL_ENABLE_PCIE
-    pcclDataType_t pccl_datatype = pcclInvalidDataType;
-    pcclReduceOp_t pccl_op = pcclInvalidReduceOp;
-    return GetPcclDataType(datatype, &pccl_datatype) && GetPcclReduceOp(op, &pccl_op);
+    return static_cast<NcclDataTypeAlias>(datatype) == NcclDataTypeAlias::Float32 &&
+           op == kNcclReduceSum;
 #else
     (void)datatype;
     (void)op;
@@ -43,8 +48,7 @@ bool BackendBase<PCIeBackend>::SupportsAllReduce(int datatype, int op) {
 
 bool BackendBase<PCIeBackend>::SupportsAllGather(int datatype) {
 #ifdef AMPCCL_ENABLE_PCIE
-    pcclDataType_t pccl_datatype = pcclInvalidDataType;
-    return GetPcclDataType(datatype, &pccl_datatype);
+    return NativeDataTypeElemSize(datatype) == sizeof(float);
 #else
     (void)datatype;
     return false;
@@ -53,9 +57,8 @@ bool BackendBase<PCIeBackend>::SupportsAllGather(int datatype) {
 
 bool BackendBase<PCIeBackend>::SupportsReduceScatter(int datatype, int op) {
 #ifdef AMPCCL_ENABLE_PCIE
-    pcclDataType_t pccl_datatype = pcclInvalidDataType;
-    pcclReduceOp_t pccl_op = pcclInvalidReduceOp;
-    return GetPcclDataType(datatype, &pccl_datatype) && GetPcclReduceOp(op, &pccl_op);
+    return static_cast<NcclDataTypeAlias>(datatype) == NcclDataTypeAlias::Float32 &&
+           op == kNcclReduceSum;
 #else
     (void)datatype;
     (void)op;
@@ -65,8 +68,7 @@ bool BackendBase<PCIeBackend>::SupportsReduceScatter(int datatype, int op) {
 
 bool BackendBase<PCIeBackend>::SupportsAllToAll(int datatype) {
 #ifdef AMPCCL_ENABLE_PCIE
-    pcclDataType_t pccl_datatype = pcclInvalidDataType;
-    return GetPcclDataType(datatype, &pccl_datatype);
+    return NativeDataTypeElemSize(datatype) == sizeof(float);
 #else
     (void)datatype;
     return false;
@@ -89,20 +91,14 @@ BackendResult BackendBase<PCIeBackend>::AllReduce(
     if (!SupportsAllReduce(datatype, op)) {
         return BackendResult::InvalidArgument;
     }
-    pcclDataType_t pccl_datatype = pcclInvalidDataType;
-    pcclReduceOp_t pccl_op = pcclInvalidReduceOp;
-    if (!GetPcclDataType(datatype, &pccl_datatype) || !GetPcclReduceOp(op, &pccl_op)) {
-        return BackendResult::InvalidArgument;
-    }
-    pcclResult_t r = pcclAllReduceTyped(sendbuff, recvbuff, count, pccl_datatype, pccl_op,
-                                         comm, GetStream(stream));
-    return (r == pcclSuccess) ? BackendResult(BackendResult::Success, 0)
-                             : BackendResult(BackendResult::UnhandledError, static_cast<int>(r));
+    return ToBackendResult(pcclAllReduce(sendbuff, recvbuff, count, comm, GetStream(stream)));
 #else
     (void)domain;
     (void)sendbuff;
     (void)recvbuff;
     (void)count;
+    (void)datatype;
+    (void)op;
     (void)stream;
     return BackendResult::UnhandledError;
 #endif
@@ -123,19 +119,13 @@ BackendResult BackendBase<PCIeBackend>::AllGather(
     if (!SupportsAllGather(datatype)) {
         return BackendResult::InvalidArgument;
     }
-    pcclDataType_t pccl_datatype = pcclInvalidDataType;
-    if (!GetPcclDataType(datatype, &pccl_datatype)) {
-        return BackendResult::InvalidArgument;
-    }
-    pcclResult_t r = pcclAllGatherTyped(sendbuff, recvbuff, sendcount, pccl_datatype,
-                                         comm, GetStream(stream));
-    return (r == pcclSuccess) ? BackendResult(BackendResult::Success, 0)
-                              : BackendResult(BackendResult::UnhandledError, static_cast<int>(r));
+    return ToBackendResult(pcclAllGather(sendbuff, recvbuff, sendcount, comm, GetStream(stream)));
 #else
     (void)domain;
     (void)sendbuff;
     (void)recvbuff;
     (void)sendcount;
+    (void)datatype;
     (void)stream;
     return BackendResult::UnhandledError;
 #endif
@@ -157,20 +147,15 @@ BackendResult BackendBase<PCIeBackend>::AllGatherStrided(
     if (!SupportsAllGather(datatype)) {
         return BackendResult::InvalidArgument;
     }
-    pcclDataType_t pccl_datatype = pcclInvalidDataType;
-    if (!GetPcclDataType(datatype, &pccl_datatype)) {
-        return BackendResult::InvalidArgument;
-    }
-    pcclResult_t r = pcclAllGatherStridedTyped(sendbuff, recvbuff, sendcount, stride_elems,
-                                               pccl_datatype, comm, GetStream(stream));
-    return (r == pcclSuccess) ? BackendResult(BackendResult::Success, 0)
-                              : BackendResult(BackendResult::UnhandledError, static_cast<int>(r));
+    return ToBackendResult(
+        pcclAllGatherStrided(sendbuff, recvbuff, sendcount, stride_elems, comm, GetStream(stream)));
 #else
     (void)domain;
     (void)sendbuff;
     (void)recvbuff;
     (void)sendcount;
     (void)stride_elems;
+    (void)datatype;
     (void)stream;
     return BackendResult::UnhandledError;
 #endif
@@ -192,20 +177,15 @@ BackendResult BackendBase<PCIeBackend>::ReduceScatter(
     if (!SupportsReduceScatter(datatype, op)) {
         return BackendResult::InvalidArgument;
     }
-    pcclDataType_t pccl_datatype = pcclInvalidDataType;
-    pcclReduceOp_t pccl_op = pcclInvalidReduceOp;
-    if (!GetPcclDataType(datatype, &pccl_datatype) || !GetPcclReduceOp(op, &pccl_op)) {
-        return BackendResult::InvalidArgument;
-    }
-    pcclResult_t r = pcclReduceScatterTyped(sendbuff, recvbuff, recvcount, pccl_datatype,
-                                             pccl_op, comm, GetStream(stream));
-    return (r == pcclSuccess) ? BackendResult(BackendResult::Success, 0)
-                              : BackendResult(BackendResult::UnhandledError, static_cast<int>(r));
+    return ToBackendResult(
+        pcclReduceScatter(sendbuff, recvbuff, recvcount, comm, GetStream(stream)));
 #else
     (void)domain;
     (void)sendbuff;
     (void)recvbuff;
     (void)recvcount;
+    (void)datatype;
+    (void)op;
     (void)stream;
     return BackendResult::UnhandledError;
 #endif
@@ -228,21 +208,16 @@ BackendResult BackendBase<PCIeBackend>::ReduceScatterStrided(
     if (!SupportsReduceScatter(datatype, op)) {
         return BackendResult::InvalidArgument;
     }
-    pcclDataType_t pccl_datatype = pcclInvalidDataType;
-    pcclReduceOp_t pccl_op = pcclInvalidReduceOp;
-    if (!GetPcclDataType(datatype, &pccl_datatype) || !GetPcclReduceOp(op, &pccl_op)) {
-        return BackendResult::InvalidArgument;
-    }
-    pcclResult_t r = pcclReduceScatterStridedTyped(sendbuff, recvbuff, total_elems, stride_elems,
-                                                   pccl_datatype, pccl_op, comm, GetStream(stream));
-    return (r == pcclSuccess) ? BackendResult(BackendResult::Success, 0)
-                              : BackendResult(BackendResult::UnhandledError, static_cast<int>(r));
+    return ToBackendResult(pcclReduceScatterStrided(sendbuff, recvbuff, total_elems, stride_elems,
+                                                    comm, GetStream(stream)));
 #else
     (void)domain;
     (void)sendbuff;
     (void)recvbuff;
     (void)total_elems;
     (void)stride_elems;
+    (void)datatype;
+    (void)op;
     (void)stream;
     return BackendResult::UnhandledError;
 #endif
@@ -263,19 +238,13 @@ BackendResult BackendBase<PCIeBackend>::AllToAll(
     if (!SupportsAllToAll(datatype)) {
         return BackendResult::InvalidArgument;
     }
-    pcclDataType_t pccl_datatype = pcclInvalidDataType;
-    if (!GetPcclDataType(datatype, &pccl_datatype)) {
-        return BackendResult::InvalidArgument;
-    }
-    pcclResult_t r = pcclAllToAllTyped(sendbuff, recvbuff, count, pccl_datatype,
-                                        comm, GetStream(stream));
-    return (r == pcclSuccess) ? BackendResult(BackendResult::Success, 0)
-                              : BackendResult(BackendResult::UnhandledError, static_cast<int>(r));
+    return ToBackendResult(pcclAllToAll(sendbuff, recvbuff, count, comm, GetStream(stream)));
 #else
     (void)domain;
     (void)sendbuff;
     (void)recvbuff;
     (void)count;
+    (void)datatype;
     (void)stream;
     return BackendResult::UnhandledError;
 #endif
@@ -297,20 +266,15 @@ BackendResult BackendBase<PCIeBackend>::AllToAllStrided(
     if (!SupportsAllToAll(datatype)) {
         return BackendResult::InvalidArgument;
     }
-    pcclDataType_t pccl_datatype = pcclInvalidDataType;
-    if (!GetPcclDataType(datatype, &pccl_datatype)) {
-        return BackendResult::InvalidArgument;
-    }
-    pcclResult_t r = pcclAllToAllStridedTyped(sendbuff, recvbuff, total_elems, stride_elems,
-                                              pccl_datatype, comm, GetStream(stream));
-    return (r == pcclSuccess) ? BackendResult(BackendResult::Success, 0)
-                              : BackendResult(BackendResult::UnhandledError, static_cast<int>(r));
+    return ToBackendResult(
+        pcclAllToAllStrided(sendbuff, recvbuff, total_elems, stride_elems, comm, GetStream(stream)));
 #else
     (void)domain;
     (void)sendbuff;
     (void)recvbuff;
     (void)total_elems;
     (void)stride_elems;
+    (void)datatype;
     (void)stream;
     return BackendResult::UnhandledError;
 #endif

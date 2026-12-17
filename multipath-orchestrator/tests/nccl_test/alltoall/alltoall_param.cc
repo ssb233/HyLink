@@ -1,7 +1,7 @@
 /**
  * NCCL AllToAll configurable parameter test
  *
- * Corresponding HCCL: tests/hccl_test/alltoall/alltoall_param.cc
+ * Parameterized NCCL AllToAll test.
  *
  * Requires NCCL with ncclAlltoAll (2.28+).
  *

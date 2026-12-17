@@ -6,20 +6,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Options
 option(BUILD_SHARED_LIBS "Build shared library" ON)
-# Mutually exclusive: build one architecture at a time (libampccl_nccl.so or libampccl_hccl.so)
-option(NCCL_ONLY "Build NCCL hook only (output: libampccl_nccl.so)" OFF)
-option(HCCL_ONLY "Build HCCL hook only (output: libampccl_hccl.so)" OFF)
-
-# Must select exactly one architecture
-if(NOT NCCL_ONLY AND NOT HCCL_ONLY)
-    message(FATAL_ERROR "Set exactly one of -DNCCL_ONLY=ON or -DHCCL_ONLY=ON")
-endif()
-if(NCCL_ONLY AND HCCL_ONLY)
-    message(FATAL_ERROR "Set only one of NCCL_ONLY or HCCL_ONLY, not both")
-endif()
 
 # ---------------------------------------------------------------------------
-# NCCL / CUDA paths (when NCCL_ONLY)
+# NCCL / CUDA paths
 # ---------------------------------------------------------------------------
 if(DEFINED ENV{CUDA_HOME})
     set(CUDA_HOME "$ENV{CUDA_HOME}" CACHE PATH "CUDA installation directory")
@@ -29,13 +18,6 @@ if(NOT CUDA_HOME)
 endif()
 if(DEFINED ENV{NCCL_HOME})
     set(NCCL_HOME "$ENV{NCCL_HOME}" CACHE PATH "NCCL installation directory (optional)")
-endif()
-
-# ---------------------------------------------------------------------------
-# HCCL / Ascend paths (when HCCL_ONLY)
-# ---------------------------------------------------------------------------
-if(DEFINED ENV{ASCEND_HOME})
-    set(ASCEND_HOME "$ENV{ASCEND_HOME}" CACHE PATH "Ascend CANN installation directory")
 endif()
 
 # Include directories (project headers)
@@ -55,18 +37,12 @@ set(AMPCCL_CORE_SOURCES
     libampccl/core/node_scope.cc
     libampccl/core/stream_sync.cc
     libampccl/core/stream_host_callback.cc
-    libampccl/core/value_sync.cc
     libampccl/core/shm_store.cc
 )
 
-# Hook sources (mutually exclusive, one of NCCL_ONLY or HCCL_ONLY is ON)
-if(NCCL_ONLY)
-    set(AMPCCL_HOOK_SOURCES libampccl/hook/nccl_hook.cc)
-    set(AMPCCL_TARGET_NAME ampccl_nccl)
-else()
-    set(AMPCCL_HOOK_SOURCES libampccl/hook/hccl_hook.cc)
-    set(AMPCCL_TARGET_NAME ampccl_hccl)
-endif()
+# Hook sources
+set(AMPCCL_HOOK_SOURCES libampccl/hook/nccl_hook.cc)
+set(AMPCCL_TARGET_NAME ampccl_nccl)
 
 set(AMPCCL_SOURCES ${AMPCCL_CORE_SOURCES} ${AMPCCL_HOOK_SOURCES})
 
@@ -91,7 +67,6 @@ set(AMPCCL_HEADERS
     libampccl/controller/algo_split_ratio_control.h
     libampccl/backend/dtype/native_dtype.h
     libampccl/backend/dtype/dtype_nccl.h
-    libampccl/backend/dtype/dtype_hccl.h
     libampccl/controller/algo_factory.h
     libampccl/controller/controller.h
     libampccl/core/domain_key.h
@@ -104,63 +79,45 @@ set(AMPCCL_HEADERS
     libampccl/core/planner.h
     libampccl/core/stream_sync.h
     libampccl/core/stream_host_callback.h
-    libampccl/core/value_sync.h
     libampccl/core/virtual_collective.h
 )
 
-# Create library (name: ampccl, ampccl_nccl, or ampccl_hccl)
+# Create library (libampccl_nccl.so)
 add_library(${AMPCCL_TARGET_NAME} SHARED ${AMPCCL_SOURCES} ${AMPCCL_HEADERS})
 
-if(NCCL_ONLY)
-    target_compile_definitions(${AMPCCL_TARGET_NAME} PRIVATE AMPCCL_BUILD_NCCL=1)
-else()
-    target_compile_definitions(${AMPCCL_TARGET_NAME} PRIVATE AMPCCL_BUILD_HCCL=1)
-endif()
+target_compile_definitions(${AMPCCL_TARGET_NAME} PRIVATE AMPCCL_BUILD_NCCL=1)
 
-# No link against libnccl/libhccl at build time; hooks use dlopen/dlsym at runtime.
+# No link against libnccl at build time; hook uses dlopen/dlsym at runtime.
 target_link_libraries(${AMPCCL_TARGET_NAME} PRIVATE
     ${CMAKE_DL_LIBS}  # For dlopen/dlsym
 )
 
-# Timer backend + single-arch include/link paths
-if(NCCL_ONLY)
-    set(NCCL_PATH_ADDED OFF)
-    if(EXISTS "${CUDA_HOME}/include")
-        target_include_directories(${AMPCCL_TARGET_NAME} PRIVATE ${CUDA_HOME}/include)
-        target_link_directories(${AMPCCL_TARGET_NAME} PRIVATE ${CUDA_HOME}/lib64)
-        target_link_libraries(${AMPCCL_TARGET_NAME} PRIVATE cudart)
-        target_compile_definitions(${AMPCCL_TARGET_NAME} PRIVATE AMPCCL_USE_CUDA_TIMER)
-        set(NCCL_PATH_ADDED ON)
-        message(STATUS "  NCCL/CUDA: include=${CUDA_HOME}/include, lib=${CUDA_HOME}/lib64")
-    else()
-        find_package(CUDA QUIET)
-        if(CUDA_FOUND)
-            target_compile_definitions(${AMPCCL_TARGET_NAME} PRIVATE AMPCCL_USE_CUDA_TIMER)
-            target_include_directories(${AMPCCL_TARGET_NAME} PRIVATE ${CUDA_INCLUDE_DIRS})
-            target_link_libraries(${AMPCCL_TARGET_NAME} PRIVATE ${CUDA_LIBRARIES})
-            set(NCCL_PATH_ADDED ON)
-            message(STATUS "  NCCL/CUDA: from FindCUDA")
-        endif()
-    endif()
-    if(NCCL_HOME AND EXISTS "${NCCL_HOME}/include")
-        target_include_directories(${AMPCCL_TARGET_NAME} PRIVATE ${NCCL_HOME}/include)
-        target_link_directories(${AMPCCL_TARGET_NAME} PRIVATE ${NCCL_HOME}/lib)
-        message(STATUS "  NCCL: extra include=${NCCL_HOME}/include")
-    endif()
-    if(NOT NCCL_PATH_ADDED)
-        message(FATAL_ERROR "NCCL_ONLY requires CUDA (set CUDA_HOME or ensure FindCUDA finds it)")
-    endif()
+# CUDA runtime / timer backend
+set(NCCL_PATH_ADDED OFF)
+if(EXISTS "${CUDA_HOME}/include")
+    target_include_directories(${AMPCCL_TARGET_NAME} PRIVATE ${CUDA_HOME}/include)
+    target_link_directories(${AMPCCL_TARGET_NAME} PRIVATE ${CUDA_HOME}/lib64)
+    target_link_libraries(${AMPCCL_TARGET_NAME} PRIVATE cudart)
+    target_compile_definitions(${AMPCCL_TARGET_NAME} PRIVATE AMPCCL_USE_CUDA_TIMER)
+    set(NCCL_PATH_ADDED ON)
+    message(STATUS "  NCCL/CUDA: include=${CUDA_HOME}/include, lib=${CUDA_HOME}/lib64")
 else()
-    # HCCL_ONLY
-    if(ASCEND_HOME AND EXISTS "${ASCEND_HOME}/include")
-        target_include_directories(${AMPCCL_TARGET_NAME} PRIVATE ${ASCEND_HOME}/include)
-        target_link_directories(${AMPCCL_TARGET_NAME} PRIVATE ${ASCEND_HOME}/lib64 ${ASCEND_HOME}/runtime/lib64)
-        target_link_libraries(${AMPCCL_TARGET_NAME} PRIVATE ascendcl runtime)
-        target_compile_definitions(${AMPCCL_TARGET_NAME} PRIVATE AMPCCL_USE_ACL_TIMER)
-        message(STATUS "  HCCL/Ascend: include=${ASCEND_HOME}/include, lib=${ASCEND_HOME}/lib64")
-    else()
-        message(FATAL_ERROR "HCCL_ONLY requires ASCEND_HOME with include (e.g. -DASCEND_HOME=/path/to/ascend-toolkit/latest)")
+    find_package(CUDA QUIET)
+    if(CUDA_FOUND)
+        target_compile_definitions(${AMPCCL_TARGET_NAME} PRIVATE AMPCCL_USE_CUDA_TIMER)
+        target_include_directories(${AMPCCL_TARGET_NAME} PRIVATE ${CUDA_INCLUDE_DIRS})
+        target_link_libraries(${AMPCCL_TARGET_NAME} PRIVATE ${CUDA_LIBRARIES})
+        set(NCCL_PATH_ADDED ON)
+        message(STATUS "  NCCL/CUDA: from FindCUDA")
     endif()
+endif()
+if(NCCL_HOME AND EXISTS "${NCCL_HOME}/include")
+    target_include_directories(${AMPCCL_TARGET_NAME} PRIVATE ${NCCL_HOME}/include)
+    target_link_directories(${AMPCCL_TARGET_NAME} PRIVATE ${NCCL_HOME}/lib)
+    message(STATUS "  NCCL: extra include=${NCCL_HOME}/include")
+endif()
+if(NOT NCCL_PATH_ADDED)
+    message(FATAL_ERROR "CUDA build requires CUDA (set CUDA_HOME or ensure FindCUDA finds it)")
 endif()
 
 # PCIe backend is required; must link pcieccl (PCCL)
@@ -237,6 +194,5 @@ message(STATUS "Adaptive-CCL Configuration:")
 message(STATUS "  Build type: ${CMAKE_BUILD_TYPE}")
 message(STATUS "  Output: lib${AMPCCL_TARGET_NAME}.so")
 message(STATUS "  C++ standard: ${CMAKE_CXX_STANDARD}")
-message(STATUS "  NCCL_ONLY: ${NCCL_ONLY}")
-message(STATUS "  HCCL_ONLY: ${HCCL_ONLY}")
+message(STATUS "  Backend: NCCL / CUDA")
 message(STATUS "  PCIe backend: required (linked)")

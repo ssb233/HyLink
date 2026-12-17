@@ -6,7 +6,7 @@
  *   - Multiple AllGather rounds with correctness verification after each round
  *   - main returns 1 if any rank fails verification
  *
- * Corresponding HCCL version: tests/hccl_test/allgather/allgather_param.cc
+ * Parameterized NCCL AllGather test.
  *
  * Build (in tests/nccl_test/allgather):
  *   ./build.sh allgather_param.cc nccl_allgather_param

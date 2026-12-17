@@ -8,7 +8,7 @@
  *   - Record time intervals for each interference and collective, for post-hoc overlap analysis
  *   - Bandwidth inference: iters overlapping interference marked as "affected", compare affected vs unaffected bandwidth
  *
- * Corresponding HCCL version: tests/hccl_test/allgather/allgather_with_pcie.cc
+ * Multi-GPU AllGather with optional background PCIe interference.
  *
  * Build: ./build.sh allgather_with_pcie.cc nccl_allgather_with_pcie
  * Run: bash ./run.sh ./nccl_allgather_with_pcie --devices=2 --send-count=268435456 --iters=50 --interference-ranges=10-20,30-40 --interference-size=67108864

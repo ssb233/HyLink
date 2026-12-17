@@ -5,11 +5,11 @@
 
 namespace ampccl {
 
-// Fast backend tag (NCCL/HCCL)
+// Fast backend tag (NCCL)
 struct FastBackend {};
 
-// Specialization for fast backend (NCCL/HCCL)
-// This will be implemented to call actual NCCL/HCCL APIs
+// Specialization for fast backend (NCCL)
+// Calls actual NCCL APIs via OriginalCollectiveAPI.
 template<>
 class BackendBase<FastBackend> {
 public:

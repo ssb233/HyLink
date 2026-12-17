@@ -4,15 +4,13 @@
 
 #if defined(AMPCCL_USE_CUDA_TIMER)
 #include <cuda_runtime.h>
-#elif defined(AMPCCL_USE_ACL_TIMER)
-#include <acl/acl_rt.h>
 #endif
 
 namespace ampccl {
 
 namespace {
 
-// `user_data` is the third argument to aclrtLaunchHostFunc / cudaLaunchHostFunc (same as `stream`).
+// `user_data` is the third argument to cudaLaunchHostFunc (same as `stream`).
 static void HostCompletionFn(void* user_data) {
     // AMPCCL_LOG(DEBUG, "HostCompletionFn begin");
     OnStreamSynchronized(user_data);
@@ -30,14 +28,9 @@ void EnqueueCollectiveCompletionCallback(void* stream) {
     if (st != cudaSuccess) {
         AMPCCL_LOG(ERROR, "cudaLaunchHostFunc failed: %d", static_cast<int>(st));
     }
-#elif defined(AMPCCL_USE_ACL_TIMER)
-    aclError st = aclrtLaunchHostFunc(static_cast<aclrtStream>(stream), HostCompletionFn, stream);
-    if (st != ACL_SUCCESS) {
-        AMPCCL_LOG(ERROR, "aclrtLaunchHostFunc failed: %d", static_cast<int>(st));
-    }
 #else
     (void)stream;
-    AMPCCL_LOG(WARN, "EnqueueCollectiveCompletionCallback: no CUDA/ACL timer backend; skipping host callback");
+    AMPCCL_LOG(WARN, "EnqueueCollectiveCompletionCallback: no CUDA timer backend; skipping host callback");
 #endif
 }
 

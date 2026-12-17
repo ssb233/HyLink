@@ -103,43 +103,27 @@ inline void ForceFastOnly(Plan* plan, size_t fast_bytes) {
 }  // namespace
 
 // The PCIe stream consumes the user's send buffer independently from the fast
-// backend. Publish input readiness before either backend is launched so both
-// paths can start after prior user-stream work without waiting on each other.
-inline bool PcieWaitForUserInputIfNeeded(CommDomain* domain, void* user_stream,
-                                         ValueSyncSubmission* value_sync) {
+// backend. Ensure prior user-stream work is complete before PCIe launches.
+// TODO(cuda-debug): replace host-side stream synchronization with a device-side
+// cudaEventRecord + cudaStreamWaitEvent (or stream memory op) dependency.
+inline bool PcieWaitForUserInputIfNeeded(CommDomain* domain, void* user_stream) {
     if (!domain || !user_stream || !domain->pcie_stream()) {
         return false;
     }
-    if (value_sync && value_sync->EnqueueInputReady(user_stream) &&
-        value_sync->EnqueueInputWait(domain->pcie_stream())) {
-        AMPCCL_LOG(INFO, "[Rank %d] Pcie input dependency: value wait", domain->pcie_rank());
-        return true;
-    }
-
-    // Allocation/runtime failures are exceptional. A host-side sync preserves
-    // correctness, while the normal value-token path remains fully concurrent.
-    AMPCCL_LOG(WARN, "[Rank %d] Pcie input value sync unavailable; synchronizing user stream",
+    AMPCCL_LOG(WARN, "[Rank %d] Pcie input sync: synchronizing user stream",
                domain->pcie_rank());
     return OriginalCollectiveAPI::Synchronize(user_stream).IsOk();
 }
 
-// After PCIe work, use a device token to make the user stream observe PCIe
-// completion. Timer events remain a correctness fallback when value sync is
-// unavailable or rejected by the runtime.
+// After PCIe work, make the user stream wait on the PCIe timer end event so
+// subsequent user-stream work observes PCIe completion.
 inline void PcieCompleteOnUserStreamIfNeeded(CommDomain* domain, void* user_stream, const Plan& plan,
-                                             ValueSyncSubmission* value_sync, Timer* pcie_timer) {
+                                             Timer* pcie_timer) {
     if (plan.use_pcie && plan.pcie_bytes > 0 && domain->pcie_stream() && user_stream && pcie_timer) {
         AMPCCL_LOG(INFO,
                    "[Rank %d] Pcie completion dependency begin: user_stream=%p pcie_stream=%p fast_bytes=%zu pcie_bytes=%zu",
                    domain->pcie_rank(), user_stream, domain->pcie_stream(), plan.fast_bytes,
                    plan.pcie_bytes);
-        if (value_sync && value_sync->EnqueueWrite(domain->pcie_stream()) &&
-            value_sync->EnqueueWait(user_stream)) {
-            AMPCCL_LOG(INFO, "[Rank %d] Pcie completion dependency end: value wait", domain->pcie_rank());
-            return;
-        }
-        AMPCCL_LOG(WARN, "[Rank %d] Pcie value sync unavailable; falling back to event wait",
-                   domain->pcie_rank());
         pcie_timer->WaitEventOnStream(user_stream, domain->pcie_rank());
         AMPCCL_LOG(INFO, "[Rank %d] Pcie completion dependency end: event wait", domain->pcie_rank());
     }
@@ -239,8 +223,7 @@ public:
 
         if (plan.use_pcie && plan.pcie_bytes > 0 && pcie_stream) {
             size_t pcie_off = plan.fast_bytes;
-            auto value_sync = domain->BeginValueSyncSubmission(stream);
-            if (!PcieWaitForUserInputIfNeeded(domain, stream, value_sync.get())) {
+            if (!PcieWaitForUserInputIfNeeded(domain, stream)) {
                 return BackendResult::UnhandledError;
             }
             if (plan.fast_bytes > 0) {
@@ -264,7 +247,7 @@ public:
                                plan.pcie_bytes);
                 }
             }
-            PcieCompleteOnUserStreamIfNeeded(domain, stream, plan, value_sync.get(), pcie_timer.get());
+            PcieCompleteOnUserStreamIfNeeded(domain, stream, plan, pcie_timer.get());
             SyncPCIeStreamBeforeCallbackIfEnabled(domain, pcie_stream, plan, "AllReduce");
             DomainManager::GetInstance().RegisterStreamPending(stream, domain, op_key, plan,
                                                                fast_r.IsOk(), pcie_r.IsOk());
@@ -312,7 +295,7 @@ public:
         Plan plan = launch.plan;
         if (plan.use_pcie && !PCIeBackendImpl::SupportsAllGather(datatype)) {
             AMPCCL_LOG(WARN,
-                       "[Rank %d] AllGather PCIe disabled: no PCCL typed mapping for HCCL datatype=%d",
+                       "[Rank %d] AllGather PCIe disabled: public PCCL API supports only 4-byte elements (datatype=%d)",
                        domain->pcie_rank(), datatype);
             ForceFastOnly(&plan, op_key.bytes);
         }
@@ -363,8 +346,7 @@ public:
                         static_cast<size_t>(j) * per_rank_elems;
                 }
 
-                auto value_sync = domain->BeginValueSyncSubmission(stream);
-                if (!PcieWaitForUserInputIfNeeded(domain, stream, value_sync.get())) {
+                if (!PcieWaitForUserInputIfNeeded(domain, stream)) {
                     return BackendResult::UnhandledError;
                 }
                 fast_timer->Start(stream);
@@ -378,7 +360,7 @@ public:
                                domain, sendbuff, recvbuff, sendcount, fast_elems, datatype, pcie_stream);
                 pcie_timer->Stop(pcie_stream);
 
-                PcieCompleteOnUserStreamIfNeeded(domain, stream, plan, value_sync.get(), pcie_timer.get());
+                PcieCompleteOnUserStreamIfNeeded(domain, stream, plan, pcie_timer.get());
                 SyncPCIeStreamBeforeCallbackIfEnabled(domain, pcie_stream, plan, "AllGather");
 
                 DomainManager::GetInstance().RegisterStreamPending(stream, domain, op_key, plan, fast_r.IsOk(),
@@ -412,8 +394,7 @@ public:
                     return BackendResult::Success;
                 }
 
-                auto value_sync = domain->BeginValueSyncSubmission(stream);
-                if (!PcieWaitForUserInputIfNeeded(domain, stream, value_sync.get())) {
+                if (!PcieWaitForUserInputIfNeeded(domain, stream)) {
                     if (owns_line) {
                         FreeDeviceBuffer(line_fast);
                     }
@@ -428,7 +409,7 @@ public:
                                                              fast_elems, datatype, pcie_stream);
                 pcie_timer->Stop(pcie_stream);
 
-                PcieCompleteOnUserStreamIfNeeded(domain, stream, plan, value_sync.get(), pcie_timer.get());
+                PcieCompleteOnUserStreamIfNeeded(domain, stream, plan, pcie_timer.get());
                 SyncPCIeStreamBeforeCallbackIfEnabled(domain, pcie_stream, plan, "AllGather");
                 // Keep the fallback layout fix outside AMPCCL fast/PCIe timers, but inside
                 // the user stream dependency chain so correctness checks observe merged data.
@@ -440,15 +421,14 @@ public:
                 EnqueueCollectiveCompletionCallback(stream);
             }
         } else if (plan.use_pcie && plan.pcie_bytes > 0 && pcie_stream && plan.fast_bytes == 0) {
-            auto value_sync = domain->BeginValueSyncSubmission(stream);
-            if (!PcieWaitForUserInputIfNeeded(domain, stream, value_sync.get())) {
+            if (!PcieWaitForUserInputIfNeeded(domain, stream)) {
                 return BackendResult::UnhandledError;
             }
             pcie_timer->Start(pcie_stream);
             pcie_r = PCIeBackendImpl::AllGather(domain, sendbuff, recvbuff, sendcount, datatype,
                                                   pcie_stream);
             pcie_timer->Stop(pcie_stream);
-            PcieCompleteOnUserStreamIfNeeded(domain, stream, plan, value_sync.get(), pcie_timer.get());  // pure PCIe, no fast
+            PcieCompleteOnUserStreamIfNeeded(domain, stream, plan, pcie_timer.get());  // pure PCIe, no fast
             SyncPCIeStreamBeforeCallbackIfEnabled(domain, pcie_stream, plan, "AllGather");
             // Explicitly synchronize PCIe stream with user stream
             // (void)ampccl::OriginalCollectiveAPI::Synchronize(pcie_stream);
@@ -543,8 +523,7 @@ public:
                     send_displs_host[static_cast<size_t>(j)] =
                         static_cast<size_t>(j) * recvcount_elems;
                 }
-                auto value_sync = domain->BeginValueSyncSubmission(stream);
-                if (!PcieWaitForUserInputIfNeeded(domain, stream, value_sync.get())) {
+                if (!PcieWaitForUserInputIfNeeded(domain, stream)) {
                     return BackendResult::UnhandledError;
                 }
                 fast_timer->Start(stream);
@@ -560,7 +539,7 @@ public:
                          total_elems, fast_elems, datatype, op, pcie_stream);
                 pcie_timer->Stop(pcie_stream);
 
-                PcieCompleteOnUserStreamIfNeeded(domain, stream, plan, value_sync.get(), pcie_timer.get());
+                PcieCompleteOnUserStreamIfNeeded(domain, stream, plan, pcie_timer.get());
                 SyncPCIeStreamBeforeCallbackIfEnabled(domain, pcie_stream, plan, "ReduceScatter");
                 DomainManager::GetInstance().RegisterStreamPending(stream, domain, op_key, plan, fast_r.IsOk(),
                                                                    pcie_r.IsOk());
@@ -590,8 +569,7 @@ public:
                     if (!fast_r.IsOk()) return fast_r;
                     return BackendResult::Success;
                 }
-                auto value_sync = domain->BeginValueSyncSubmission(stream);
-                if (!PcieWaitForUserInputIfNeeded(domain, stream, value_sync.get())) {
+                if (!PcieWaitForUserInputIfNeeded(domain, stream)) {
                     if (owns_pack) {
                         FreeDeviceBuffer(tmp_pack);
                     }
@@ -617,7 +595,7 @@ public:
                          fast_elems, datatype, op, pcie_stream);
                 pcie_timer->Stop(pcie_stream);
 
-                PcieCompleteOnUserStreamIfNeeded(domain, stream, plan, value_sync.get(), pcie_timer.get());
+                PcieCompleteOnUserStreamIfNeeded(domain, stream, plan, pcie_timer.get());
                 SyncPCIeStreamBeforeCallbackIfEnabled(domain, pcie_stream, plan, "ReduceScatter");
                 DomainManager::GetInstance().RegisterStreamPending(
                     stream, domain, op_key, plan, fast_r.IsOk(), pcie_r.IsOk(), recvbuff, tmp_pack, nranks,
@@ -626,15 +604,14 @@ public:
                     EnqueueCollectiveCompletionCallback(stream);
             }
         } else if (plan.use_pcie && plan.pcie_bytes > 0 && pcie_stream && plan.fast_bytes == 0) {
-            auto value_sync = domain->BeginValueSyncSubmission(stream);
-            if (!PcieWaitForUserInputIfNeeded(domain, stream, value_sync.get())) {
+            if (!PcieWaitForUserInputIfNeeded(domain, stream)) {
                 return BackendResult::UnhandledError;
             }
             pcie_timer->Start(pcie_stream);
             pcie_r = PCIeBackendImpl::ReduceScatter(domain, sendbuff, recvbuff, recvcount, datatype, op,
                                                       pcie_stream);
             pcie_timer->Stop(pcie_stream);
-            PcieCompleteOnUserStreamIfNeeded(domain, stream, plan, value_sync.get(), pcie_timer.get());
+            PcieCompleteOnUserStreamIfNeeded(domain, stream, plan, pcie_timer.get());
             SyncPCIeStreamBeforeCallbackIfEnabled(domain, pcie_stream, plan, "ReduceScatter");
             // Explicitly synchronize PCIe stream with user stream
             // (void)ampccl::OriginalCollectiveAPI::Synchronize(pcie_stream);
@@ -720,13 +697,12 @@ public:
         }
 
         if (plan.use_pcie && plan.pcie_bytes > 0 && pcie_stream && plan.fast_bytes == 0) {
-            auto value_sync = domain->BeginValueSyncSubmission(stream);
             pcie_timer->Start(pcie_stream);
             // pcclAllToAll expects total element count (internally divides by nranks)
             pcie_r = PCIeBackendImpl::AllToAll(domain, sendbuff, recvbuff,
                                                   count * static_cast<size_t>(nranks), datatype, pcie_stream);
             pcie_timer->Stop(pcie_stream);
-            PcieCompleteOnUserStreamIfNeeded(domain, stream, plan, value_sync.get(), pcie_timer.get());
+            PcieCompleteOnUserStreamIfNeeded(domain, stream, plan, pcie_timer.get());
             SyncPCIeStreamBeforeCallbackIfEnabled(domain, pcie_stream, plan, "AllToAll");
             // Explicitly synchronize PCIe stream with user stream
             // (void)ampccl::OriginalCollectiveAPI::Synchronize(pcie_stream);
@@ -756,13 +732,12 @@ public:
                                                          datatype, comm, stream);
                 fast_timer->Stop(stream);
                 const size_t total_elems = elems_per_peer * static_cast<size_t>(nranks);
-                auto value_sync = domain->BeginValueSyncSubmission(stream);
                 pcie_timer->Start(pcie_stream);
                 pcie_r = PCIeBackendImpl::AllToAllStrided(
                                domain, sendbuff, recvbuff, total_elems, fast_elems, datatype, pcie_stream);
                 pcie_timer->Stop(pcie_stream);
 
-                PcieCompleteOnUserStreamIfNeeded(domain, stream, plan, value_sync.get(), pcie_timer.get());
+                PcieCompleteOnUserStreamIfNeeded(domain, stream, plan, pcie_timer.get());
                 SyncPCIeStreamBeforeCallbackIfEnabled(domain, pcie_stream, plan, "AllToAll");
                 DomainManager::GetInstance().RegisterStreamPending(stream, domain, op_key, plan, fast_r.IsOk(),
                                                                    pcie_r.IsOk());
@@ -813,13 +788,12 @@ public:
 
                 // PCIe handles the remaining pcie_elems per peer via strided AlltoAll.
                 const size_t total_elems = count * static_cast<size_t>(nranks);
-                auto value_sync = domain->BeginValueSyncSubmission(stream);
                 pcie_timer->Start(pcie_stream);
                 pcie_r = PCIeBackendImpl::AllToAllStrided(
                                domain, sendbuff, recvbuff, total_elems, fast_elems, datatype, pcie_stream);
                 pcie_timer->Stop(pcie_stream);
 
-                PcieCompleteOnUserStreamIfNeeded(domain, stream, plan, value_sync.get(), pcie_timer.get());
+                PcieCompleteOnUserStreamIfNeeded(domain, stream, plan, pcie_timer.get());
                 SyncPCIeStreamBeforeCallbackIfEnabled(domain, pcie_stream, plan, "AllToAll");
                 DomainManager::GetInstance().RegisterStreamPending(
                     stream, domain, op_key, plan, fast_r.IsOk(), pcie_r.IsOk(),

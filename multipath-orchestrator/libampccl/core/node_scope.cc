@@ -53,10 +53,6 @@ static int GetLocalDeviceId() {
     if (env_lr != nullptr && env_lr[0] != '\0') {
         return std::atoi(env_lr);
     }
-    const char* env_dev = std::getenv("ASCEND_DEVICE_ID");
-    if (env_dev != nullptr && env_dev[0] != '\0') {
-        return std::atoi(env_dev);
-    }
     return -1;
 }
 

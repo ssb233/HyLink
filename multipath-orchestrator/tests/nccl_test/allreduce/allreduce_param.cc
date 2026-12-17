@@ -1,7 +1,7 @@
 /**
  * NCCL AllReduce configurable parameter test
  *
- * Corresponding HCCL: tests/hccl_test/allreduce/allreduce_param.cc
+ * Parameterized NCCL AllReduce test.
  *
  * Build:
  *   ./build.sh allreduce_param.cc nccl_allreduce_param

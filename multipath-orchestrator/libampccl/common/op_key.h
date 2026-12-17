@@ -18,7 +18,7 @@ struct OpKey {
     CollectiveType op;
     size_t bytes;        // Real message bytes for execution, stats, and logs.
     size_t bucket_bytes; // Reuse key for adaptive params; 0 means no reusable size bucket.
-    int datatype;       // backend-native enum value (NCCL or HCCL, see dtype_* headers)
+    int datatype;       // NCCL-native enum value (see dtype_nccl.h)
     int nranks;         // communicator world size for this adaptive domain
     uint64_t topology_hash;
 

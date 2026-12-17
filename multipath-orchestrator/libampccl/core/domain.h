@@ -9,7 +9,6 @@
 #include "controller/controller.h"
 #include "telemetry/timer.h"
 #include "core/shm_store.h"
-#include "core/value_sync.h"
 #include <vector>
 #include <cstdint>
 #include <memory>
@@ -36,11 +35,7 @@ public:
     void* pcie_stream() const { return pcie_stream_; }
     void set_pcie_stream(void* s) { pcie_stream_ = s; }
 
-    // The PCIe stream belongs to the domain, while completion waits belong to
-    // individual user streams. This creates a context keyed by that pair.
-    std::unique_ptr<ValueSyncSubmission> BeginValueSyncSubmission(void* user_stream);
-
-    // Device index active when pcie_stream was created (aclrtGetDevice / cudaGetDevice).
+    // Device index active when pcie_stream was created (cudaGetDevice).
     // Host callbacks may run on threads without the app's TLS device; compare in debug logs (H6).
     int32_t pcie_device_id() const { return pcie_device_id_; }
     void set_pcie_device_id(int32_t d) { pcie_device_id_ = d; }
@@ -107,11 +102,6 @@ public:
         }
     }
 
-    // Device-side uint64_t arrays for Hccl*V counts/displs (HCCL hybrid path).
-    void EnsureVMetaDevCapacity(size_t bytes);
-    bool UploadVMetaHost64(const uint64_t* host, size_t num_uint64);
-    void* v_meta_dev() const { return v_meta_dev_; }
-
     // Bandwidth accumulation for average reporting at communicator destroy.
     // Only active when Config::IsAvgBwLogEnabled() is true.
     void RecordBw(double algbw, double busbw, double bus_factor) {
@@ -153,7 +143,7 @@ private:
     void* pcie_comm_;   // pcclComm_t (opaque)
     int pcie_rank_;
     int pcie_nranks_;
-    void* pcie_stream_;  // pcclStream_t (opaque), aclrt/cuda stream created in InitPCIeForDomain
+    void* pcie_stream_;  // pcclStream_t (opaque), cuda stream created in InitPCIeForDomain
     int32_t pcie_device_id_ = -1;
     void* pcie_recvbuf_ = nullptr;
     size_t pcie_recvbuf_size_ = 0;
@@ -163,10 +153,6 @@ private:
     int pending_pcie_rank_ = -1;
     int pending_pcie_nranks_ = 0;
     std::vector<uint8_t> pending_pcie_bootstrap_;
-    mutable std::mutex value_sync_contexts_mutex_;
-    std::unordered_map<void*, std::shared_ptr<ValueSyncContext>> value_sync_contexts_;
-    void* v_meta_dev_ = nullptr;
-    size_t v_meta_cap_ = 0;
     Timer timer_fast_;
     Timer timer_pcie_;
     ShmParamStore shm_store_;

@@ -7,10 +7,9 @@ namespace ampccl {
 // including cross-stream waits (e.g. StreamWaitEvent for PCIe). Must be called after
 // RegisterStreamPending with the same `void* stream` handle.
 //
-// CANN: aclrtLaunchHostFunc(aclrtStream stream, aclrtHostFunc fn, void *args) with
-// typedef void (*aclrtHostFunc)(void *args). We pass `stream` as `args`, so the
-// callback receives the user stream pointer and OnStreamSynchronized uses it for
-// DomainManager::TakeStreamPending(stream). CUDA: cudaLaunchHostFunc is analogous.
+// CUDA: cudaLaunchHostFunc(cudaStream_t stream, cudaHostFn_t fn, void* userData).
+// We pass `stream` as `userData`, so the callback receives the user stream pointer
+// and OnStreamSynchronized uses it for DomainManager::TakeStreamPending(stream).
 void EnqueueCollectiveCompletionCallback(void* stream);
 
 }  // namespace ampccl

@@ -1,6 +1,6 @@
 /**
  * NCCL ReduceScatter configurable parameter test
- * HCCL counterpart: tests/hccl_test/reducescatter/reducescatter_param.cc
+ * Parameterized NCCL ReduceScatter test.
  * Build: ./build.sh reducescatter_param.cc nccl_reducescatter_param
  */
 

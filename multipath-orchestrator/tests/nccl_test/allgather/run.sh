@@ -67,5 +67,4 @@ export LD_PRELOAD="${AMP_CCL_PATH}"
 # exec stdbuf -oL "${TEST_APP}" "$@"
 
 # APP_CMD="${TEST_APP} $*"
-# exec msprof --output=./prof --application="${APP_CMD}"
 nsys profile  --trace=cuda,nvtx,osrt --output=./prof "${TEST_APP}" "$@"

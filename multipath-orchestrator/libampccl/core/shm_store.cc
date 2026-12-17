@@ -379,7 +379,7 @@ bool ShmParamStore::ReadAllStatsAndAggregate(ExecStat* out_global_stat, OpKey* o
         const double t = out_global_stat->GetTotalTime();
         const CollectiveType op = out_op_key->op;
         const int n = out_op_key->nranks > 0 ? out_op_key->nranks : nranks_;
-        // Decimal GB/s (1e9 B/s), same convention as tests/HCCL_TEST/common.h PrintRow.
+        // Decimal GB/s (1e9 B/s).
         const double alg_bytes = static_cast<double>(base_bytes) * AlgBytesFactor(op, n);
         if (t > 1e-30 && alg_bytes > 0.0) {
             algbw = alg_bytes / t / 1e9;

@@ -26,20 +26,9 @@ public:
                std::strcmp(val, "YES") == 0;
     }
 
-    // Benchmark compatibility mode for CANN tools/hccl_test. Official hccl_test
-    // launches many collectives back-to-back and synchronizes only at the end of
-    // the batch, so feedback based on per-op completion timing must be disabled.
-    // AMPCCL_HCCL_TEST_MODE=1|on|true|yes
-    static bool IsHcclTestMode() {
-        return IsTruthyEnv(std::getenv("AMPCCL_HCCL_TEST_MODE"));
-    }
-
-    // Feedback controls adaptive parameter updates. HCCL_TEST mode forces it off.
-    // AMPCCL_FEEDBACK=0|off|false disables feedback outside HCCL_TEST mode.
+    // Feedback controls adaptive parameter updates.
+    // AMPCCL_FEEDBACK=0|off|false disables feedback.
     static bool IsFeedbackEnabled() {
-        if (IsHcclTestMode()) {
-            return false;
-        }
         const char* val = std::getenv("AMPCCL_FEEDBACK");
         if (val == nullptr || val[0] == '\0') {
             return true;
@@ -53,32 +42,15 @@ public:
     }
 
     // Master switch: whether to use Adaptive-CCL at all.
-    // AMPCCL_ENABLE=1|on|true|yes -> use adaptive (split + PCIe); otherwise pass through to original NCCL/HCCL.
+    // AMPCCL_ENABLE=1|on|true|yes -> use adaptive (split + PCIe); otherwise pass through to original NCCL.
     static bool IsAdaptiveEnabled() {
         const char* val = std::getenv("AMPCCL_ENABLE");
         return IsTruthyEnv(val);
     }
 
-    // torch_npu resolves HCCL APIs with dlsym(libhccl, name), which bypasses
-    // ordinary ELF symbol interposition. Keep this bridge independently
-    // switchable for diagnosing loader behavior.
-    // AMPCCL_INTERPOSE_DLSYM=0 disables the bridge.
-    static bool IsDlsymInterposeEnabled() {
-        const char* val = std::getenv("AMPCCL_INTERPOSE_DLSYM");
-        if (val == nullptr) {
-            return true;
-        }
-        return std::strcmp(val, "0") != 0 && std::strcmp(val, "off") != 0 &&
-               std::strcmp(val, "OFF") != 0 && std::strcmp(val, "false") != 0 &&
-               std::strcmp(val, "FALSE") != 0;
-    }
-
     // Algorithm selection via environment variable
     // AMPCCL_ALGO=inverse|invprop|tcp|split_ratio|static（tcp 为反比例算法别名）
     static AdaptiveAlgorithm GetAlgorithm() {
-        if (IsHcclTestMode()) {
-            return AdaptiveAlgorithm::STATIC;
-        }
         const char* algo_str = std::getenv("AMPCCL_ALGO");
         if (algo_str == nullptr) {
             return AdaptiveAlgorithm::STATIC;
@@ -208,7 +180,7 @@ public:
     // multi-thread tests do not advance logical rounds together; disable with 0.
     // AMPCCL_SHM_PARAMS=1|0 (default: 1)
     static bool IsShmParamSyncEnabled() {
-        if (IsHcclTestMode() || !IsFeedbackEnabled()) {
+        if (!IsFeedbackEnabled()) {
             return false;
         }
         const char* val = std::getenv("AMPCCL_SHM_PARAMS");
@@ -369,7 +341,7 @@ public:
     }
 
     // Enable timer/stat callback for AMP-CCL-managed fast-only collectives
-    // (plan.pcie_bytes == 0). Default off to keep pure HCCL/NCCL overhead
+    // (plan.pcie_bytes == 0). Default off to keep pure NCCL overhead
     // unchanged.
     // AMPCCL_FAST_ONLY_BW_LOG=1|on|true|yes
     static bool IsFastOnlyBwLogEnabled() {
