@@ -66,7 +66,7 @@ public:
             plan.use_pcie = true;
         }
 
-          // Align fast_bytes and pcie_bytes for best performance (NCCL: 16B, HCCL: 64B/128B)
+          // Align fast_bytes and pcie_bytes for best performance (HCCL: 64B/128B)
          constexpr size_t kAlign16 = 127;
          plan.fast_bytes = (plan.fast_bytes + kAlign16) & ~kAlign16;
          plan.pcie_bytes = (plan.pcie_bytes + kAlign16) & ~kAlign16;

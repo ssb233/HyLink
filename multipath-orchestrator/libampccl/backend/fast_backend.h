@@ -5,11 +5,11 @@
 
 namespace ampccl {
 
-// Fast backend tag (NCCL/HCCL)
+// Fast backend tag (HCCL)
 struct FastBackend {};
 
-// Specialization for fast backend (NCCL/HCCL)
-// This will be implemented to call actual NCCL/HCCL APIs
+// Specialization for fast backend (HCCL)
+// Calls actual HCCL APIs via OriginalCollectiveAPI.
 template<>
 class BackendBase<FastBackend> {
 public:
@@ -42,56 +42,11 @@ public:
         void* stream
     );
 
-    static BackendResult Broadcast(
-        const void* sendbuff,
-        void* recvbuff,
-        size_t count,
-        int datatype,
-        int root,
-        void* comm,
-        void* stream
-    );
-
     static BackendResult AllToAll(
         const void* sendbuff,
         void* recvbuff,
         size_t count,
         int datatype,
-        void* comm,
-        void* stream
-    );
-
-    static BackendResult AllGatherV(
-        const void* sendbuff,
-        size_t sendcount,
-        void* recvbuff,
-        const size_t* recvcounts,
-        const size_t* rdispls,
-        int datatype,
-        void* comm,
-        void* stream
-    );
-
-    static BackendResult AllToAllV(
-        const void* sendbuff,
-        const size_t* sendcounts,
-        const size_t* sdispls,
-        void* recvbuff,
-        const size_t* recvcounts,
-        const size_t* rdispls,
-        int datatype,
-        void* comm,
-        void* stream
-    );
-
-    static BackendResult ReduceScatterV(
-        const void* sendbuff,
-        const size_t* sendcounts,
-        const size_t* sdispls,
-        void* recvbuff,
-        size_t recvcount,
-        int datatype,
-        int op,
         void* comm,
         void* stream
     );

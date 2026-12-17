@@ -15,7 +15,7 @@ public:
 
     // Last three: Hccl*V via dlsym for VirtualCollective hybrid split only (not LD_PRELOAD-exported).
     // alltoall_8arg: canonical 8-arg HcclAlltoAll; alltoall_6arg: legacy 6-arg HcclAllToAll (may be null).
-    // AllToAll dispatch tries 6-arg first, then 8-arg, then NCCL.
+    // AllToAll dispatch tries 6-arg first, then 8-arg.
     static void RegisterHccl(
         void* allreduce,
         void* allgather,
@@ -26,31 +26,9 @@ public:
         void* reducescatter_v,
         void* alltoall_v);
 
-    static void RegisterNccl(
-        void* allreduce,
-        void* allgather,
-        void* reducescatter,
-        void* broadcast,
-        void* alltoall);
-
-    static void RegisterNcclP2P(
-        void* send,
-        void* recv,
-        void* group_start,
-        void* group_end,
-        void* comm_count,
-        void* comm_user_rank,
-        void* reduce);
-
-    // Native ncclAllGatherv (NCCL >= 2.28). Preferred over the send/recv
-    // emulation when present -- avoids the extra D2D copy in end-to-end runs.
-    static void RegisterNcclNativeAllGatherV(void* allgatherv);
-    static bool HasNcclNativeAllGatherV();
-
     static bool HasHcclAllGatherV();
     static bool HasHcclReduceScatterV();
     static bool HasHcclAlltoAllV();
-    static bool HasNcclP2P();
     static bool HasFastAllGatherV();
     static bool HasFastReduceScatterV();
     static bool HasFastAllToAllV();
@@ -69,10 +47,6 @@ public:
     static BackendResult ReduceScatter(
         const void* sendbuff, void* recvbuff, size_t recvcount,
         int datatype, int op, void* comm, void* stream);
-
-    static BackendResult Broadcast(
-        const void* sendbuff, void* recvbuff, size_t count,
-        int datatype, int root, void* comm, void* stream);
 
     static BackendResult AllToAll(
         const void* sendbuff, void* recvbuff, size_t count,
@@ -110,7 +84,7 @@ public:
         void* comm,
         void* stream);
 
-    // HCCL V collectives (dlsym); NCCL build leaves pointers null.
+    // HCCL V collectives (dlsym).
     static BackendResult HcclAllGatherV(
         void* sendbuff,
         uint64_t send_count_elems,
@@ -141,38 +115,6 @@ public:
         const void* recv_counts_dev,
         const void* rdispls_dev,
         int recv_datatype,
-        void* comm,
-        void* stream);
-
-    static BackendResult NcclAllGatherV(
-        const void* sendbuff,
-        size_t sendcount,
-        void* recvbuff,
-        const size_t* recvcounts,
-        const size_t* rdispls,
-        int datatype,
-        void* comm,
-        void* stream);
-
-    static BackendResult NcclAllToAllV(
-        const void* sendbuff,
-        const size_t* sendcounts,
-        const size_t* sdispls,
-        void* recvbuff,
-        const size_t* recvcounts,
-        const size_t* rdispls,
-        int datatype,
-        void* comm,
-        void* stream);
-
-    static BackendResult NcclReduceScatterV(
-        const void* sendbuff,
-        const size_t* sendcounts,
-        const size_t* sdispls,
-        void* recvbuff,
-        size_t recvcount,
-        int datatype,
-        int op,
         void* comm,
         void* stream);
 };

@@ -6,8 +6,8 @@
 
 namespace ampccl {
 
-// Result type matching NCCL/HCCL conventions.
-// Carries the original native error code (HCCL/NCCL/PCCL) for diagnostics.
+// Result type matching HCCL conventions.
+// Carries the original native error code (HCCL/PCCL) for diagnostics.
 struct BackendResult {
     enum Code : int {
         kSuccess = 0,
@@ -17,7 +17,7 @@ struct BackendResult {
     };
 
     Code code = kSuccess;
-    int original = 0;  // raw HCCL/NCCL/PCCL return value (0 when no native call was made)
+    int original = 0;  // raw HCCL/PCCL return value (0 when no native call was made)
 
     // Shorthand constants so existing `BackendResult::Success` comparisons keep compiling.
     static constexpr Code Success = kSuccess;
@@ -46,7 +46,7 @@ public:
         int datatype,
         int op,  // reduce op (sum, max, min, etc.)
         void* comm,  // communicator handle
-        void* stream  // CUDA stream
+        void* stream  // ACL stream
     );
 
     // AllGather operation

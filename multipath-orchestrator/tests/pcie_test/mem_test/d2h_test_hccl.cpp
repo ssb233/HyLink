@@ -1,5 +1,5 @@
 /**
- * PCIe D2H interference - Ascend/ACL version (counterpart of d2h_test.cpp CUDA)
+ * PCIe D2H interference - Ascend/ACL version
  *
  * Multi-thread, each bound to one NPU, continuous D2H copy to create PCIe contention.
  * Can run alongside HCCL collectives (e.g. AllGather) to observe dynamic interference.

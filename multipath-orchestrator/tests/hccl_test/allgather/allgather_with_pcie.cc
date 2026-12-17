@@ -10,7 +10,7 @@
  *   - Record time intervals for each interference and collective, for post-hoc
  *     overlap analysis and affected/unaffected bandwidth comparison
  *
- * Corresponding NCCL version: tests/nccl_test/allgather/allgather_with_pcie.cc
+ * Multi-card AllGather with optional background PCIe interference.
  *
  * Build: ./build.sh allgather_with_pcie.cc hccl_allgather_with_pcie
  * Run:
@@ -146,7 +146,7 @@ static int InterferenceWorkerWithCv(
             double start_ms = std::chrono::duration_cast<Ms>(t_start - g_t0).count();
 
             ACLCHECK(aclrtSetDevice(device));
-            // Match the CUDA reference: one async copy on an independent stream,
+            // One async copy on an independent stream,
             // drained before submitting the next wave (no unbounded queue).
             ACLCHECK(aclrtMemcpyAsync(host_buffer, copy_size, dev_buffer, copy_size,
                                       ACL_MEMCPY_DEVICE_TO_HOST, stream));
@@ -310,7 +310,7 @@ static void PrintUsage(const char* prog) {
     printf("  --send-count=K                  float elements per rank\n");
     printf("  --iters=I                       AllGather iterations\n");
     printf("  --warmup=W                      warmup iterations (default 6)\n");
-    printf("  --interference-ranges=a-b,c-d   inclusive ranges [a,b], matching the CUDA reference\n");
+    printf("  --interference-ranges=a-b,c-d   inclusive ranges [a,b]\n");
     printf("  --interference-size=S           D2H copy size in bytes per device per wave (default 256M)\n");
 }
 

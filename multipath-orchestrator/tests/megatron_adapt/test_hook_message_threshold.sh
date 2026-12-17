@@ -20,9 +20,5 @@ if [[ "$(rg -c 'ShouldInterceptCollective' "${repo_dir}/libampccl/hook/hccl_hook
     echo "HCCL hook policy coverage is incomplete" >&2
     exit 1
 fi
-if [[ "$(rg -c 'ShouldInterceptCollective' "${repo_dir}/libampccl/hook/nccl_hook.cc")" -ne 4 ]]; then
-    echo "NCCL hook policy coverage is incomplete" >&2
-    exit 1
-fi
 
 echo "hook message threshold policy: PASS"

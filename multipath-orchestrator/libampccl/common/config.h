@@ -53,7 +53,7 @@ public:
     }
 
     // Master switch: whether to use Adaptive-CCL at all.
-    // AMPCCL_ENABLE=1|on|true|yes -> use adaptive (split + PCIe); otherwise pass through to original NCCL/HCCL.
+    // AMPCCL_ENABLE=1|on|true|yes -> use adaptive (split + PCIe); otherwise pass through to original HCCL.
     static bool IsAdaptiveEnabled() {
         const char* val = std::getenv("AMPCCL_ENABLE");
         return IsTruthyEnv(val);
@@ -233,20 +233,6 @@ public:
         return std::strcmp(val, "0") != 0;
     }
 
-    // Enable NCCL P2P-based V fast path inside AMP-CCL mixed collectives.
-    // Default off so NCCL mixed collectives use the staging + merge fallback unless explicitly enabled.
-    // AMPCCL_ENABLE_NCCL_V=1|on|true|yes
-    static bool IsNcclVEnabled() {
-        const char* val = std::getenv("AMPCCL_ENABLE_NCCL_V");
-        if (val == nullptr) {
-            return false;
-        }
-        return std::strcmp(val, "1") == 0 || std::strcmp(val, "on") == 0 ||
-               std::strcmp(val, "ON") == 0 || std::strcmp(val, "true") == 0 ||
-               std::strcmp(val, "TRUE") == 0 || std::strcmp(val, "yes") == 0 ||
-               std::strcmp(val, "YES") == 0;
-    }
-
     // Correctness gate for multi-node jobs. Default on: AMP-CCL only takes over
     // communicators whose every rank is visible in local node-scope shm.
     // AMPCCL_INTRA_NODE_ONLY=1|0 (default: 1)
@@ -369,7 +355,7 @@ public:
     }
 
     // Enable timer/stat callback for AMP-CCL-managed fast-only collectives
-    // (plan.pcie_bytes == 0). Default off to keep pure HCCL/NCCL overhead
+    // (plan.pcie_bytes == 0). Default off to keep pure HCCL overhead
     // unchanged.
     // AMPCCL_FAST_ONLY_BW_LOG=1|on|true|yes
     static bool IsFastOnlyBwLogEnabled() {

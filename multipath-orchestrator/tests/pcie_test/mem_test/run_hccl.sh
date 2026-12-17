@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # PCIe D2H interference - Ascend/ACL run script
-# run.sh runs CUDA mem_test; this runs ACL d2h_test_hccl.
+# Runs ACL d2h_test_hccl.
 #
 # Usage: ./run_hccl.sh
 

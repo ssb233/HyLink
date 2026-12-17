@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# PCIe D2H interference - Ascend/ACL build script (HCCL env counterpart of d2h_test.cpp)
+# PCIe D2H interference - Ascend/ACL build script
 # Depends: ASCEND_HOME (CANN install dir), ACL only, no HCCL.
 #
 # Usage:

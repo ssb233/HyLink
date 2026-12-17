@@ -40,7 +40,7 @@ public:
     // individual user streams. This creates a context keyed by that pair.
     std::unique_ptr<ValueSyncSubmission> BeginValueSyncSubmission(void* user_stream);
 
-    // Device index active when pcie_stream was created (aclrtGetDevice / cudaGetDevice).
+    // Device index active when pcie_stream was created (aclrtGetDevice).
     // Host callbacks may run on threads without the app's TLS device; compare in debug logs (H6).
     int32_t pcie_device_id() const { return pcie_device_id_; }
     void set_pcie_device_id(int32_t d) { pcie_device_id_ = d; }
@@ -49,38 +49,6 @@ public:
     void set_pcie_recvbuf(void* p) { pcie_recvbuf_ = p; }
     size_t pcie_recvbuf_size() const { return pcie_recvbuf_size_; }
     void set_pcie_recvbuf_size(size_t s) { pcie_recvbuf_size_ = s; }
-
-    void SetPendingPCIeInit(int rank, int nranks, const void* bootstrap, size_t bootstrap_len) {
-        std::lock_guard<std::mutex> lock(pcie_init_mutex_);
-        pending_pcie_rank_ = rank;
-        pending_pcie_nranks_ = nranks;
-        pending_pcie_bootstrap_.clear();
-        if (bootstrap && bootstrap_len > 0) {
-            const auto* begin = static_cast<const uint8_t*>(bootstrap);
-            pending_pcie_bootstrap_.assign(begin, begin + bootstrap_len);
-        }
-        pending_pcie_init_ = true;
-        pending_pcie_init_in_progress_ = false;
-    }
-
-    bool BeginPendingPCIeInit(int* rank, int* nranks, std::vector<uint8_t>* bootstrap) {
-        std::lock_guard<std::mutex> lock(pcie_init_mutex_);
-        if (!pending_pcie_init_ || pending_pcie_init_in_progress_ || pcie_comm_ != nullptr) {
-            return false;
-        }
-        pending_pcie_init_in_progress_ = true;
-        if (rank) *rank = pending_pcie_rank_;
-        if (nranks) *nranks = pending_pcie_nranks_;
-        if (bootstrap) *bootstrap = pending_pcie_bootstrap_;
-        return true;
-    }
-
-    void FinishPendingPCIeInit() {
-        std::lock_guard<std::mutex> lock(pcie_init_mutex_);
-        pending_pcie_init_ = false;
-        pending_pcie_init_in_progress_ = false;
-        pending_pcie_bootstrap_.clear();
-    }
 
     // Timers bound to this domain (fast stream + PCIe stream); used for deferred sync at SynchronizeStream.
     Timer& timer_fast() { return timer_fast_; }
@@ -153,16 +121,10 @@ private:
     void* pcie_comm_;   // pcclComm_t (opaque)
     int pcie_rank_;
     int pcie_nranks_;
-    void* pcie_stream_;  // pcclStream_t (opaque), aclrt/cuda stream created in InitPCIeForDomain
+    void* pcie_stream_;  // pcclStream_t (opaque), aclrt stream created in InitPCIeForDomain
     int32_t pcie_device_id_ = -1;
     void* pcie_recvbuf_ = nullptr;
     size_t pcie_recvbuf_size_ = 0;
-    mutable std::mutex pcie_init_mutex_;
-    bool pending_pcie_init_ = false;
-    bool pending_pcie_init_in_progress_ = false;
-    int pending_pcie_rank_ = -1;
-    int pending_pcie_nranks_ = 0;
-    std::vector<uint8_t> pending_pcie_bootstrap_;
     mutable std::mutex value_sync_contexts_mutex_;
     std::unordered_map<void*, std::shared_ptr<ValueSyncContext>> value_sync_contexts_;
     void* v_meta_dev_ = nullptr;

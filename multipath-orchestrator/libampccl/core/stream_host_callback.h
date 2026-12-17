@@ -10,7 +10,7 @@ namespace ampccl {
 // CANN: aclrtLaunchHostFunc(aclrtStream stream, aclrtHostFunc fn, void *args) with
 // typedef void (*aclrtHostFunc)(void *args). We pass `stream` as `args`, so the
 // callback receives the user stream pointer and OnStreamSynchronized uses it for
-// DomainManager::TakeStreamPending(stream). CUDA: cudaLaunchHostFunc is analogous.
+// DomainManager::TakeStreamPending(stream).
 void EnqueueCollectiveCompletionCallback(void* stream);
 
 }  // namespace ampccl

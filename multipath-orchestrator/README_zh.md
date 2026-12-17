@@ -10,9 +10,9 @@
 
 ## 1. 概述与目标
 
-AMP-CCL 通过 **LD_PRELOAD** **透明地**拦截 NCCL / HCCL 集合通信 API，并将每次集合操作拆成两条并行路径：
+AMP-CCL 通过 **LD_PRELOAD** **透明地**拦截 HCCL 集合通信 API，并将每次集合操作拆成两条并行路径：
 
-- **快路径（Fast Backend）**：走 NCCL / HCCL 原生链路（如 NVLink、IB、HCCS 等）。
+- **快路径（Fast Backend）**：走 HCCL 原生链路（如 HCCS 等）。
 - **PCIe 路径（PCIe Backend）**：走 PCIe 集合库（当前实现为 **PCIeCCL / PCCL**）。
 
 目标：
@@ -29,17 +29,17 @@ AMP-CCL 通过 **LD_PRELOAD** **透明地**拦截 NCCL / HCCL 集合通信 API�
 ```
 用户应用
     |
-NCCL / HCCL API（集合、流同步等）
+HCCL API（集合通信等）
     |
 LD_PRELOAD 注入
     |
 AMP-CCL
-├── Hook 层（nccl_hook / hccl_hook）
+├── Hook 层（hccl_hook）
 │   └── 拦截 CommInit、CommDestroy、AllReduce、AllGather、SynchronizeStream 等
 ├── 虚拟集合层（VirtualCollective）
 │   ├── 参数来源：单卡 → 本地 ParamCache；多卡 → 共享内存 ShmParamStore
 │   ├── Planner 生成分拆方案（fast_bytes / pcie_bytes）
-│   ├── 快路径：FastBackend → 原始 NCCL/HCCL
+│   ├── 快路径：FastBackend → 原始 HCCL
 │   └── PCIe 路径：PCIeBackend → PCIeCCL（pcclCommInitRank、pcclSubmit、Strided 集合等）
 ├── 流收尾（OnStreamSynchronized，经 host callback）
 │   └── 集合返回前在 user stream 上 `StreamWaitEvent`(PCIe) + `LaunchHostFunc`；回调内消费 Pending、读 `ElapsedSeconds`、写 shm 或本地 Update（见 [STREAM_SYNC.md](STREAM_SYNC.md)）
@@ -47,7 +47,7 @@ AMP-CCL
     └── 每个 raw comm 一个 CommDomain；LogicalCommKey 用于 node-scope 与共享参数 shm
 ```
 
-- **通信器的创建与销毁** 仍由 NCCL / HCCL 完成；我们把 **raw_comm → CommDomain** 映射到本地运行态，并在域内维护参数表与 PCIe 资源（pcie_comm、pcie_stream 等）。跨 rank 共享状态不复用整个 CommDomain，而是通过 **LogicalCommKey** 连接 node-scope shm 与参数 shm。
+- **通信器的创建与销毁** 仍由 HCCL 完成；我们把 **raw_comm → CommDomain** 映射到本地运行态，并在域内维护参数表与 PCIe 资源（pcie_comm、pcie_stream 等）。跨 rank 共享状态不复用整个 CommDomain，而是通过 **LogicalCommKey** 连接 node-scope shm 与参数 shm。
 
 ---
 
@@ -56,7 +56,6 @@ AMP-CCL
 ```
 libampccl/
 ├── hook/
-│   ├── nccl_hook.cc      # 拦截 NCCL 集合与 Comm 符号（不导出 cudaStreamSynchronize）
 │   └── hccl_hook.cc      # 拦截 HCCL 集合与 Comm 符号（不导出 aclrtSynchronizeStream）
 ├── core/
 │   ├── domain_key.h      # CommDomainKey：本地 domain 标识，可包含当前 rank
@@ -68,7 +67,7 @@ libampccl/
 │   ├── virtual_collective.h  # VirtualCollective：AllReduce/AllGather 等入口与拆分执行
 │   ├── planner.h         # Planner：由 alpha、use_pcie 生成 Plan（fast_bytes、pcie_bytes）
 │   ├── stream_sync.h/cc  # OnStreamSynchronized：消费 Pending、同步计时器、写统计或 Update
-│   ├── stream_host_callback.h/cc  # EnqueueCollectiveCompletionCallback：LaunchHostFunc / aclrtLaunchHostFunc
+│   ├── stream_host_callback.h/cc  # EnqueueCollectiveCompletionCallback：aclrtLaunchHostFunc
 │   └── shm_store.h/cc    # ShmParamStore：shm 布局、Attach、WriteMyStat、ReadParams、WriteParams
 ├── controller/
 │   ├── controller.h      # AdaptiveController（SuggestAlpha、Update）
@@ -78,14 +77,14 @@ libampccl/
 │   ├── algo_split_ratio_control.h
 ├── backend/
 │   ├── backend_base.h    # BackendResult、模板 BackendBase
-│   ├── fast_backend.h/cc # FastBackendImpl：直接调 NCCL/HCCL
-│   ├── memory/           # 面向 NCCL/HCCL 的内存接口
-│   ├── dtype/            # 编译期数据类型特征（NCCL/HCCL）
+│   ├── fast_backend.h/cc # FastBackendImpl：直接调 HCCL
+│   ├── memory/           # 面向 HCCL 的内存接口
+│   ├── dtype/            # 编译期数据类型特征（HCCL / PCCL）
 │   └── pcie_backend.h/cc # PCIeBackendImpl：PCCL Strided + pcclSubmit（域内 pcie_comm、pcie_stream）
 ├── cache/
 │   └── param_cache.h     # ParamCache（OpKey → ParamValue），GetAll/SetFrom 供 shm 序列化
 ├── telemetry/
-│   ├── timer.h           # Timer（CUDA/ACL 事件或 CPU），Start(stream)、Stop(stream)、Synchronize()
+│   ├── timer.h           # Timer（ACL 事件或 CPU），Start(stream)、Stop(stream)、Synchronize()
 │   └── stats.h           # ExecStat（fast_time、pcie_time、bytes、success）
 ├── common/
 │   ├── op_key.h          # OpKey（op、bytes、datatype）、CollectiveType
@@ -102,12 +101,11 @@ libampccl/
 当前实现把「共享 identity」和「本地运行态 identity」分开：
 
 - **LogicalCommKey**：communicator 级共享标识，所有属于同一个逻辑 communicator 的 rank 得到相同 `world_size` 与 `comm_hash`。它用于 **node-scope shm** 与 **参数 shm** 命名。
-  - `ncclCommInitRank`：由 `ncclUniqueId` 派生。
   - `HcclCommInitRootInfo`：由 `HcclRootInfo` 派生。
   - `CommInitAll`：没有跨进程 bootstrap，使用本进程内递增 nonce，保证同一次 InitAll 的本地 ranks 共享 key，同时避免同规模重复 InitAll 撞 key。
 - **CommDomainKey**：本地 domain 标识，可包含当前 rank；主要用于日志与本地语义，不用于跨 rank shm 命名。
 
-**我们不管理 NCCL/HCCL 的通信器列表**；通信器的创建与销毁由 NCCL/HCCL 完成。AMP-CCL 只维护 raw comm 到本地 CommDomain 的映射。
+**我们不管理 HCCL 的通信器列表**；通信器的创建与销毁由 HCCL 完成。AMP-CCL 只维护 raw comm 到本地 CommDomain 的映射。
 
 ### 4.2 CommDomain（per raw comm）
 
@@ -122,7 +120,7 @@ libampccl/
   - `pcie_comm`：PCCL 的 `pcclComm_t`（来自 `pcclCommInitRank`）。
   - `pcie_rank`、`pcie_nranks`：本 rank 与总 rank 数。
   - `pcie_stream`：PCCL 的 `pcclStream_t`（Ascend 上为 **`aclrtCreateStream`** 创建后作为 `pcclStream_t` 传入 PCCL），仅 PCIe 路径使用，在域内管理。
-- **计时器**：`timer_fast`、`timer_pcie`，分别挂在用户流与 `pcie_stream` 上；在 **host callback** 里在确有对应段时先对 **`timer_fast` / `timer_pcie` 分别 `Synchronize()`**（仅同步各计时器的 **end event**，再读 **`ElapsedSeconds()`**），**不对用户流** **`aclrtSynchronizeStream`/`cudaStreamSynchronize`**（见 §7 / [STREAM_SYNC.md](STREAM_SYNC.md)）。
+- **计时器**：`timer_fast`、`timer_pcie`，分别挂在用户流与 `pcie_stream` 上；在 **host callback** 里在确有对应段时先对 **`timer_fast` / `timer_pcie` 分别 `Synchronize()`**（仅同步各计时器的 **end event**，再读 **`ElapsedSeconds()`**），**不对用户流** **`aclrtSynchronizeStream`**（见 §7 / [STREAM_SYNC.md](STREAM_SYNC.md)）。
 - **ShmParamStore**：多卡共享内存；各 rank 写自己的统计；Rank 0 聚合后写回参数表。
 
 ### 4.3 DomainManager
@@ -130,12 +128,12 @@ libampccl/
 - **raw_comm → CommDomain**：每个 raw communicator 拥有独立 CommDomain，避免不同 comm 覆盖 `pcie_rank / pcie_comm / pcie_stream / timer`。
 - **stream → PendingCollective（每流 FIFO 队列）**：同一 `stream` 上多次集合会依次 `push_back`；在 **host callback** 里 `TakeStreamPending` 弹出队首，用于计时与写统计（见 §7）。
 
-CommInit 时：构建 CommDomainKey 与 LogicalCommKey，RegisterRawComm(raw_comm, key, logical_key)，执行 node-scope 检测；仅当 `domain->allow_ampccl()` 为真时才 **InitPCIeForDomain(domain, rank, nranks, pccl_bootstrap, len)**。NCCL 传入 **`ncclUniqueId` 字节**；HCCL **`HcclCommInitRootInfo`** 传入 **`HcclRootInfo` 字节**（过长则库内哈希为固定长度 **pccl** id）；**`HcclCommInitAll` / `ncclCommInitAll`** 传入 **空 bootstrap**（pccl 全零 id，单进程 pccl 语义）。可选 **`AMPCCL_PCCL_UNIQUE_ID`** 覆盖、`AMPCCL_PCCL_FORCE_ZERO_UNIQUE_ID=1` 强制全零。
+CommInit 时：构建 CommDomainKey 与 LogicalCommKey，RegisterRawComm(raw_comm, key, logical_key)，执行 node-scope 检测；仅当 `domain->allow_ampccl()` 为真时才 **InitPCIeForDomain(domain, rank, nranks, pccl_bootstrap, len)**。HCCL **`HcclCommInitRootInfo`** 传入 **`HcclRootInfo` 字节**（哈希为固定长度 **pccl** id）；**`HcclCommInitAll`** 传入 **空 bootstrap**（pccl 全零 id，单进程 pccl 语义）。可选 **`AMPCCL_PCCL_UNIQUE_ID`** 覆盖、`AMPCCL_PCCL_FORCE_ZERO_UNIQUE_ID=1` 强制全零。
 CommDestroy 时：**DestroyPCIeForDomain**，再 UnregisterRawComm(raw_comm)，释放本地 CommDomain。
 
 ### 4.4 节点内 communicator 检测
 
-AMP-CCL 默认只接管纯节点内 communicator。CommInit 后，每个 rank 用 **LogicalCommKey** 在本机 POSIX shm 中登记自己的 communicator rank；如果当前节点能看到的 rank 数 `local_seen == nranks`，则判定为 intra-node，并允许 AMP-CCL 初始化 PCCL。否则保守旁路到原始 NCCL/HCCL。
+AMP-CCL 默认只接管纯节点内 communicator。CommInit 后，每个 rank 用 **LogicalCommKey** 在本机 POSIX shm 中登记自己的 communicator rank；如果当前节点能看到的 rank 数 `local_seen == nranks`，则判定为 intra-node，并允许 AMP-CCL 初始化 PCCL。否则保守旁路到原始 HCCL。
 
 - 单节点 communicator：所有 ranks 在同一个节点注册，`allow_ampccl=true`。
 - 多节点 communicator：每个节点只能看到本地部分 ranks，`local_seen < nranks`，`allow_ampccl=false`。
@@ -157,29 +155,27 @@ AMP-CCL 默认只接管纯节点内 communicator。CommInit 后，每个 rank �
     - **Rank 0**：从 shm ReadAllStatsAndAggregate（各 rank 的 fast_time、pcie_time 取 max 等），得到全局 ExecStat，controller->Update(agg_op_key, global_stat, param_cache)，再把 **当前 OpKey** 的参数 **WriteParams** 写回 shm。
     - **所有 rank**：**ReadParams** 把 shm 中当前 OpKey 的条目合并进本地 **ParamCache**（不是每次清空整张表）。
 - 结果：测到的是 **全局**时间（跨 rank 聚合）；所有 rank 读同一张参数表；**只有 Rank 0** 修改它。
-- **Rank 0 聚合日志（ReadAllStatsAndAggregate）**：按 **集合类型** 打印与 `tests/HCCL_TEST` 一致的 **十进制 GB/s**（`1e9` 字节/秒）：`algbw = moved_bytes / time`，`busbw = algbw × bus_factor`，其中 `moved_bytes = fast_bytes + pcie_bytes`，`bus_factor` 为 **AllReduce：`2×(n−1)/n`**，**AllGather / ReduceScatter / AllToAll：`(n−1)/n`**。另保留一行 **`Total bw is … GB/s`**，数值等于 **busbw**，供 `tests/nccl_test/allgather/process_log_and_plot.py` 等脚本解析。
+- **Rank 0 聚合日志（ReadAllStatsAndAggregate）**：按 **集合类型** 打印与 `tests/HCCL_TEST` 一致的 **十进制 GB/s**（`1e9` 字节/秒）：`algbw = moved_bytes / time`，`busbw = algbw × bus_factor`，其中 `moved_bytes = fast_bytes + pcie_bytes`，`bus_factor` 为 **AllReduce：`2×(n−1)/n`**，**AllGather / ReduceScatter / AllToAll：`(n−1)/n`**。另保留一行 **`Total bw is … GB/s`**，供日志解析脚本读取。
 
 ---
 
 ## 6. Hook 层与调用链
 
-### 6.1 拦截的符号（HCCL / NCCL）
+### 6.1 拦截的符号（HCCL）
 
 - **HCCL（由 LD_PRELOAD 导出）**：`HcclCommInitRootInfo`、`HcclCommInitAll`、`HcclCommDestroy`、`HcclAllReduce`、`HcclAllGather`、`HcclReduceScatter`、`HcclAllToAll`。**不**导出 **`HcclGetUniqueId` / `HcclCommInitRank`**（常见 HCCL 使用 RootInfo；多进程 bootstrap 与 **pccl** 对齐见上节）。**不**从本库导出 **aclrtSynchronizeStream**（应用仍使用 Ascend 运行时库中的实现）。**此处不导出 `HcclBroadcast`**；应用仍按惯例从 **libhccl.so** 解析该符号。
 - **HCCL 的 `HcclAllGatherV` / `HcclReduceScatterV` / `HcclAlltoAllV`**：**不**从 AMP-CCL 导出。在 hook 初始化里通过 **dlsym(libhccl.so)** 取函数指针并注册，仅供 **VirtualCollective** 做混合拆分。**混合 AllGather** 在 **`HasHcclAllGatherV()`** 为真时走 **`HcclAllGatherV`**（无符号则回退 staging + **`HcclAllGather`** + 回调内同步 D2D merge，见 [STREAM_SYNC.md](STREAM_SYNC.md) §6）。应用内 **直接**调用这些 V 接口仍进入 **libhccl.so**，**不**经过自适应路由。
-- **NCCL**：对应的 nccl 符号（在链接存在时包括 **ncclBroadcast**）。**不**从本库导出 **cudaStreamSynchronize**（应用仍使用 libcudart 中的实现）。
-
-被 hook 的符号的原始实现通过 **dlopen/dlsym** 从 libhccl.so / libnccl.so、libascendcl.so 或 libacl.so、libcudart.so 等加载。关闭自适应时（例如 `AMPCCL_ENABLE!=1`），调用直接转给原始 API。
+被 hook 的符号的原始实现通过 **dlopen/dlsym** 从 libhccl.so 以及 libascendcl.so 或 libacl.so 加载。关闭自适应时（例如 `AMPCCL_ENABLE!=1`），调用直接转给原始 API。
 
 ### 6.2 调用链概览
 
 1. **CommInit**
-   → 调原始 CommInit → 构建 CommDomainKey / LogicalCommKey → RegisterRawComm → node-scope 检测 → 若 `allow_ampccl=true`，InitPCIeForDomain（**pcclCommInitRank(..., pcclUniqueId, rank)**、**aclrtCreateStream/cudaStreamCreate** 作为 pcie_stream；设置域内 pcie_comm、pcie_rank、pcie_nranks、pcie_stream）。
+   → 调原始 CommInit → 构建 CommDomainKey / LogicalCommKey → RegisterRawComm → node-scope 检测 → 若 `allow_ampccl=true`，InitPCIeForDomain（**pcclCommInitRank(..., pcclUniqueId, rank)**、**aclrtCreateStream** 作为 pcie_stream；设置域内 pcie_comm、pcie_rank、pcie_nranks、pcie_stream）。
 
 2. **AllReduce / AllGather / ReduceScatter / AllToAll**
-   → 由 raw_comm 取 CommDomain；若 domain 不存在或 `allow_ampccl=false`，直接调用原始 NCCL/HCCL → 多卡则 EnsureShmAttached → 若 Rank 0：从 shm 聚合、Update、WriteParams → 所有 rank ReadParams 刷新 param_cache → ParamCache Lookup、Controller SuggestAlpha、Planner CreatePlan → 在 **用户流**上记 timer_fast、启动快路径、停 timer_fast；在 **pcie_stream** 上记 timer_pcie、启动 PCIe 路径、停 timer_pcie → 若启用 PCIe：在用户流上 **StreamWaitEvent**（等待 `timer_pcie` 的 end event 完成）→ **RegisterStreamPending** → **EnqueueCollectiveCompletionCallback**（`cudaLaunchHostFunc` / `aclrtLaunchHostFunc`），回调内执行 **OnStreamSynchronized**。
+   → 由 raw_comm 取 CommDomain；若 domain 不存在或 `allow_ampccl=false`，直接调用原始 HCCL → 多卡则 EnsureShmAttached → 若 Rank 0：从 shm 聚合、Update、WriteParams → 所有 rank ReadParams 刷新 param_cache → ParamCache Lookup、Controller SuggestAlpha、Planner CreatePlan → 在 **用户流**上记 timer_fast、启动快路径、停 timer_fast；在 **pcie_stream** 上记 timer_pcie、启动 PCIe 路径、停 timer_pcie → 若启用 PCIe：在用户流上 **StreamWaitEvent**（等待 `timer_pcie` 的 end event 完成）→ **RegisterStreamPending** → **EnqueueCollectiveCompletionCallback**（`aclrtLaunchHostFunc`），回调内执行 **OnStreamSynchronized**。
 
-3. **SynchronizeStream（aclrtSynchronizeStream / cudaStreamSynchronize）**
+3. **SynchronizeStream（aclrtSynchronizeStream）**
    → 不经 LD_PRELOAD 拦截；集合收尾与统计已在 **LaunchHostFunc** 回调中完成（与 `StreamWaitEvent` 一起保证 PCIe 与 fast 侧在用户 sync 前完成）。
 
 4. **CommDestroy**
@@ -211,10 +207,10 @@ AMP-CCL 默认只接管纯节点内 communicator。CommInit 后，每个 rank �
 
 ### 7.2 OnStreamSynchronized（host 回调内）
 
-在用户流上 **LaunchHostFunc** 触发，与 `cudaStreamSynchronize` 解耦。
+在用户流上 **LaunchHostFunc** 触发，与 `aclrtSynchronizeStream` 解耦。
 
 1. **TakeStreamPending(stream)**；若无 pending 则返回。
-2. **RuntimeDeviceGuard**：在回调线程上 **`aclrtSetDevice`/`cudaSetDevice`** 到创建 `pcie_stream` 时的设备（见 `domain->pcie_device_id()`），避免 **`aclrtGetDevice == -1`** 导致同步/计时落在错误设备上。
+2. **RuntimeDeviceGuard**：在回调线程上 **`aclrtSetDevice`** 到创建 `pcie_stream` 时的设备（见 `domain->pcie_device_id()`），避免 **`aclrtGetDevice == -1`** 导致同步/计时落在错误设备上。
 3. **不对用户流** **`SyncDeviceStreamRaw(stream)`**（会与 **LaunchHostFunc** 死锁）。若 **`fast_bytes>0`** / **`use_pcie && pcie_bytes>0`**，分别对 **`timer_fast`** / **`timer_pcie`** **`Synchronize()`**（仅各计时 end event），再读 **`ElapsedSeconds()`**。**不要**对整段 **`pcie_stream`** 做流级排空（与同步计时 event 不同）。
 4. **AllGather / ReduceScatter** 若需 merge **tmp → user recv**：**不得**在回调里对 **`LaunchHostFunc` 所在的用户流** 调用 **`aclrtSynchronizeStream`**（会与回调自身死锁）；应使用 **`aclrtMemcpy` 同步 D2D** 等不依赖「同流排空」的完成方式。
 5. 从计时器取 **ElapsedSeconds()** 作为 fast_time、pcie_time；与 plan 字节及 pending 成功与否组合成 **ExecStat**。
@@ -242,8 +238,8 @@ AMP-CCL 默认只接管纯节点内 communicator。CommInit 后，每个 rank �
 
 - 启用 PCIe 路径时定义 **AMPCCL_ENABLE_PCIE**，并链接 pcieccl 的头文件与库（**`include/pccl/pccl.h`** 与 **`libpccl.so`**；旧版若同目录存在 **`libpccl_kernels.so`** 会自动追加链接；默认在 pcieccl 的 CMake 构建目录根下，见 `BUILD.md`）。
 - 在 **InitPCIeForDomain**（comm_init.cc）中：
-  - 调用 **`pcclCommInitRank(&pcie_comm, nranks, pcclUniqueId, rank)`**（`pcclUniqueId` 来自 NCCL **`ncclUniqueId`**、HCCL **`HcclRootInfo` 的哈希**或全零）；存入 domain->set_pcie_comm(...)。
-  - 使用 **`aclrtCreateStream` / `cudaStreamCreate`** 创建专用流，作为 **`pcclStream_t`** 传入 PCCL；存入 domain->set_pcie_stream(...)。
+  - 调用 **`pcclCommInitRank(&pcie_comm, nranks, pcclUniqueId, rank)`**（`pcclUniqueId` 来自 HCCL **`HcclRootInfo` 的哈希**或全零）；存入 domain->set_pcie_comm(...)。
+  - 使用 **`aclrtCreateStream`** 创建专用流，作为 **`pcclStream_t`** 传入 PCCL；存入 domain->set_pcie_stream(...)。
   每个 CommDomain 在 CommInit 时由 AMP-CCL 创建各自的 **pcie_comm** 与 **pcie_stream**，生命周期内复用。销毁时 **pcclCommDestroy**；最后一个 PCCL 使用者释放后 **pcclFinalize**。
 
 ### 8.2 PCIeBackend 如何调用 PCIeCCL
@@ -252,11 +248,11 @@ AMP-CCL 默认只接管纯节点内 communicator。CommInit 后，每个 rank �
   `PCIeBackendImpl::AllReduce(domain, pcie_send, pcie_recv, count, datatype, op, pcie_stream)`
   其中 `pcie_stream = domain->pcie_stream()`；send/recv 指针按 plan 在缓冲区上的偏移选取。
 - **AllReduce / AllGather / ReduceScatter / AllToAll**：使用域内 **pcie_comm**、**pcie_rank**、**pcie_stream**；按拆分后的 **Plan** 调用 PCCL 的 **Strided** 集合 API（必要时非 Strided）；**不要**在后端内部调用 **pcclSynchronizeStream**；用户流通过 **StreamWaitEvent**（等待 `timer_pcie` 的 end）与 **LaunchHostFunc** 回调与 PCIe 对齐；**不在** host 回调里对 `pcie_stream` 再做整流同步（见 §7.0）。
-- **Broadcast**：HCCL hook **不**包装 `HcclBroadcast`。**NCCL** 构建仍可通过 `nccl_hook.cc` 包装 **ncclBroadcast**。PCIeBackend 提供 Broadcast 桩函数以保持 API 完整；VirtualCollective 在主集合路径上不使用它。
+- **Broadcast**：HCCL hook **不**包装 `HcclBroadcast`。PCIeBackend 提供 Broadcast 桩函数以保持 API 完整；VirtualCollective 在主集合路径上不使用它。
 
 ### 8.3 小结
 
-- **通信器与流**：AMP-CCL 在 **InitPCIeForDomain** 中调用 **pcclCommInitRank**（四参数）与 **设备运行时建流**（Ascend/CUDA），并挂到 **CommDomain**。
+- **通信器与流**：AMP-CCL 在 **InitPCIeForDomain** 中调用 **pcclCommInitRank**（四参数）与 **设备运行时建流**（Ascend），并挂到 **CommDomain**。
 - **执行**：PCIe 路径使用 **domain->pcie_stream()**，经 **pcclSubmit** 提交；用户流通过 **StreamWaitEvent**（`PcieWaitOnUserStreamIfNeeded`）与 **LaunchHostFunc** 回调与 PCIe 对齐；**不在** **OnStreamSynchronized** 内调用 **pcclSynchronizeStream** / **aclrtSynchronizeStream(pcie_stream)**（见 §7.0）。
 
 ---
@@ -289,8 +285,8 @@ AMP-CCL 默认只接管纯节点内 communicator。CommInit 后，每个 rank �
 
 | 项 | 说明 |
 |------|-------------|
-| 透明性 | LD_PRELOAD 拦截 NCCL/HCCL 与流同步 API；同步与计时发生在用户的 SynchronizeStream。 |
-| 通信域 | LogicalCommKey 标识共享 communicator；每个 raw comm 一个 CommDomain，维护本地参数表与 PCIe 资源；通信器由 NCCL/HCCL 管理。 |
+| 透明性 | LD_PRELOAD 拦截 HCCL 集合 API；收尾与计时发生在流 host 回调中。 |
+| 通信域 | LogicalCommKey 标识共享 communicator；每个 raw comm 一个 CommDomain，维护本地参数表与 PCIe 资源；通信器由 HCCL 管理。 |
 | 多卡一致性 | ShmParamStore 共享「每 rank 统计」与「单份参数表」；Rank 0 聚合后写回；所有 rank 读相同参数。 |
 | PCIeCCL 使用 | InitPCIeForDomain：pcclCommInitRank、pcclCreateStream；销毁：pcclCommDestroy / pcclFinalize；PCIeBackend 使用 Strided PCCL API + 域内流；跨流对齐靠 **StreamWaitEvent** + host 回调收尾（§7.0），**不在**回调内对整段 `pcie_stream` 再 sync。 |
 | 流同步专述 | [STREAM_SYNC.md](STREAM_SYNC.md)：用户流 / `pcie_stream`、L1–L3、AllGather 分支（**`HasHcclAllGatherV()`** 决定 V 与非 V）。 |
